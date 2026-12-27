@@ -87,8 +87,10 @@ struct ProcessesView: View {
         .onAppear { monitor.start(interval: preferences.processInterval) }
         .onDisappear { monitor.stop() }
         .onChange(of: preferences.processInterval) { _, value in monitor.restartIfNeeded(interval: value) }
-        .onChange(of: monitor.records) { _, records in
-            if let selectedPID, !records.contains(where: { $0.pid == selectedPID }) { self.selectedPID = nil }
+        .onChange(of: monitor.records) { old, records in
+            guard let selectedPID else { return }
+            if let prior = old.first(where: { $0.pid == selectedPID }),
+               !records.contains(where: { $0.continues(prior) }) { self.selectedPID = nil }
         }
     }
 

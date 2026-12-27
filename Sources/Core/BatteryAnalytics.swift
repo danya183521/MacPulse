@@ -124,22 +124,39 @@ enum BatteryMath {
     @Published private(set) var history: [BatteryHistoryPoint] = []
 
     private let historyLimit: Int
+    private var rateAnchor: (date: Date, level: Double)?
     private var smoothedRate: Double?
     private var highEnergySamples = 0
 
     init(historyLimit: Int = 5400) { self.historyLimit = historyLimit }
 
+    func resetSession() {
+        history.removeAll()
+        smoothedRate = nil
+        rateAnchor = nil
+        highEnergySamples = 0
+        ingest(Snapshot())
+        history.removeAll()
+    }
+
     func ingest(_ snapshot: Snapshot) {
         let date = snapshot.date
-        let oldLevel = history.last?.level
-        let oldDate = history.last?.date
         let level = nonNegative(snapshot[.battery])
         let power = finite(snapshot[.batteryPower])
         let temperature = nonNegative(snapshot[.batteryTemperature])
         let voltage = nonNegative(snapshot[.voltage])
         let current = finite(snapshot[.amperage])
-        let rawRate = BatteryMath.percentRatePerHour(oldLevel: oldLevel, newLevel: level, elapsed: oldDate.map { date.timeIntervalSince($0) } ?? 0)
-        if let rawRate { smoothedRate = BatteryMath.smooth(previous: smoothedRate, next: rawRate) }
+        if let level {
+            if let anchor = rateAnchor, date.timeIntervalSince(anchor.date) >= 10 {
+                if let rawRate = BatteryMath.percentRatePerHour(oldLevel: anchor.level, newLevel: level, elapsed: date.timeIntervalSince(anchor.date)) {
+                    smoothedRate = BatteryMath.smooth(previous: smoothedRate, next: rawRate)
+                }
+                rateAnchor = (date, level)
+            } else if rateAnchor == nil { rateAnchor = (date, level) }
+        } else {
+            rateAnchor = nil
+            smoothedRate = nil
+        }
         let rate = smoothedRate
         let point = BatteryHistoryPoint(date: date, level: level, power: power, temperature: temperature, chargeRate: rate)
         history.append(point)
@@ -169,11 +186,11 @@ enum BatteryMath {
             ? BatteryMath.timeToFullHours(level: level, chargeRatePercentPerHour: rate)
                 ?? nonNegative(snapshot.values["systemTimeRemainingMinutes"]).map { min(12, max(0.05, $0 / 60)) }
             : nil
-        let baselineValues = history.dropLast().filter { $0.date >= date.addingTimeInterval(-5 * 60) }.suffix(150).compactMap { $0.power }.map(abs)
+        let baselineValues = history.dropLast().suffix(150).filter { $0.date >= date.addingTimeInterval(-5 * 60) }.compactMap { $0.power }.map(abs)
         let baseline = BatteryMath.average(Array(baselineValues))
-        if BatteryMath.highEnergy(powerWatts: power, baselineWatts: baseline, sustainedSamples: highEnergySamples + 1) {
+        if BatteryMath.highEnergy(powerWatts: power, baselineWatts: baseline, sustainedSamples: 3) {
             highEnergySamples += 1
-        } else if !((power ?? 0) < -0.5) {
+        } else {
             highEnergySamples = 0
         }
         if let power, BatteryMath.highEnergy(powerWatts: power, baselineWatts: baseline, sustainedSamples: highEnergySamples) {
@@ -198,7 +215,7 @@ enum BatteryMath {
         if full { return .fullyCharged }
         if charging { return .charging }
         if external { return .notCharging }
-        if level != nil { return .discharging }
+        if level != nil && snapshot.values["externalPower"] == 0 { return .discharging }
         return .unavailable
     }
 

@@ -212,6 +212,48 @@ final class MacHealthEngineTests: XCTestCase {
         XCTAssertEqual(ids, ["health.storage.low", "temperature"])
     }
 
+    func testPIDReuseBreaksHistory() {
+        let original = process(name: "worker", cpu: 5, memory: 10)
+        let reused = process(name: "worker", cpu: 2, memory: 20, started: start.addingTimeInterval(10))
+        XCTAssertEqual(original.pid, reused.pid)
+        XCTAssertTrue(original.continues(original))
+        XCTAssertFalse(reused.continues(original))
+    }
+
+    func testGenerationAndFreshness() {
+        var session = SamplingSession()
+        let old = session.generation
+        XCTAssertTrue(session.accepts(old, date: start, last: nil, now: start))
+        session.invalidate()
+        XCTAssertFalse(session.accepts(old, date: start, last: nil, now: start))
+        XCTAssertFalse(session.accepts(session.generation, date: start, last: start, now: start))
+        XCTAssertFalse(session.accepts(session.generation, date: start, last: nil, now: start.addingTimeInterval(21)))
+        let before = Snapshot(date: start, values: ["uptime": 1])
+        XCTAssertFalse(Snapshot(date: start.addingTimeInterval(10), values: ["uptime": 3]).follows(before))
+    }
+
+    func testCustomStorageResetsOnGapAndThresholdChange() {
+        var policy = AlertPolicy()
+        func step(_ t: Double, _ threshold: Double) -> [AlertEvent] {
+            policy.evaluate(snapshot(t, storageAvailable: 45e9), temperature: 90, battery: 15, storage: threshold)
+        }
+        XCTAssertTrue(step(0, 60).isEmpty)
+        XCTAssertTrue(step(120, 60).isEmpty)
+        XCTAssertTrue(step(135, 50).isEmpty)
+        XCTAssertTrue(step(150, 50).isEmpty)
+        XCTAssertEqual(step(165, 50).first?.id, "storage")
+    }
+
+    func testWidgetAgeUsesSampleDate() {
+        let widget = WidgetSnapshot(date: start, cpu: nil, memory: nil, battery: nil, temperature: nil)
+        XCTAssertTrue(widget.isStale(at: start.addingTimeInterval(-1)))
+        XCTAssertFalse(widget.isStale(at: start.addingTimeInterval(899)))
+        XCTAssertTrue(widget.isStale(at: start.addingTimeInterval(900)))
+        #if !MACPULSE_SIGNED
+        XCTAssertFalse(WidgetSnapshot.isConfigured)
+        #endif
+    }
+
     private func snapshot(
         _ seconds: Double,
         cpu: Double = 8,
@@ -247,8 +289,8 @@ final class MacHealthEngineTests: XCTestCase {
         ])
     }
 
-    private func process(name: String, cpu: Double, memory: UInt64, energy: Double = 20, disk: Double = 0, bundleIdentifier: String? = nil) -> ProcessRecord {
-        ProcessRecord(pid: Int32(abs((name + (bundleIdentifier ?? "")).hashValue % 30_000) + 100), name: name, executablePath: nil, bundleIdentifier: bundleIdentifier, isApplication: true, isUserProcess: true, parentPID: 1, startDate: start, cpuPercent: cpu, memoryBytes: memory, energyScore: energy, networkDownload: nil, networkUpload: nil, diskReadRate: disk, diskWriteRate: 0, diskReadBytes: nil, diskWriteBytes: nil, threadCount: 4, processState: "running")
+    private func process(name: String, cpu: Double, memory: UInt64, energy: Double = 20, disk: Double = 0, bundleIdentifier: String? = nil, started: Date? = nil) -> ProcessRecord {
+        ProcessRecord(pid: Int32(abs((name + (bundleIdentifier ?? "")).hashValue % 30_000) + 100), name: name, executablePath: nil, bundleIdentifier: bundleIdentifier, isApplication: true, isUserProcess: true, parentPID: 1, startDate: started ?? start, cpuPercent: cpu, memoryBytes: memory, energyScore: energy, networkDownload: nil, networkUpload: nil, diskReadRate: disk, diskWriteRate: 0, diskReadBytes: nil, diskWriteBytes: nil, threadCount: 4, processState: "running")
     }
 
     private func health(at seconds: Double, issues: [HealthIssue]) -> MacHealthSnapshot {

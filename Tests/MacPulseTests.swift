@@ -176,6 +176,22 @@ final class MacPulseTests: XCTestCase {
         XCTAssertEqual(intelligence.estimatedRemainingHours!, 2.5, accuracy: 0.001)
     }
 
+    @MainActor func testShortBatteryIntervalsAndSessionReset() {
+        let battery = BatteryIntelligence()
+        let now = Date()
+        for i in 0...23 {
+            battery.ingest(Snapshot(date: now.addingTimeInterval(Double(i)), values: [
+                "battery": i < 10 ? 80 : 79, "externalPower": 0, "batteryPower": i < 21 ? -5 : -20
+            ]))
+        }
+        XCTAssertNotNil(battery.chargeRate)
+        XCTAssertEqual(battery.insight, .highEnergyUsage)
+        battery.resetSession()
+        XCTAssertNil(battery.chargeRate)
+        XCTAssertTrue(battery.history.isEmpty)
+        XCTAssertEqual(battery.state, .unavailable)
+    }
+
     func testANEValidationStateAndSummaries() {
         XCTAssertEqual(ANEMath.validPower(0), 0)
         XCTAssertEqual(ANEMath.validPower(2.468), 2.468)

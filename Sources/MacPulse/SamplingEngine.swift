@@ -5,11 +5,18 @@ import WidgetKit
 // Единственная очередь опрашивает датчики; SwiftUI получает готовые снимки.
 final class SensorWorker: @unchecked Sendable {
     private var native: MPNativeSensors?
-    func reset() { native?.resetBaselines() }
+    private var lastStart: Snapshot?
+    func reset() {
+        native?.resetBaselines()
+        lastStart = nil
+    }
     func sample() -> Snapshot {
         if native == nil { native = MPNativeSensors() }
+        let start = Snapshot(values: ["uptime": ProcessInfo.processInfo.systemUptime])
+        if let lastStart, !start.follows(lastStart) { reset() }
+        lastStart = start
         let raw = native!.sample()
-        var snapshot = Snapshot()
+        var snapshot = Snapshot(date: start.date)
         for (key, value) in raw {
             if let n = value as? NSNumber { snapshot.values[key] = n.doubleValue }
             if let s = value as? String { snapshot.info[key] = s }
@@ -17,8 +24,14 @@ final class SensorWorker: @unchecked Sendable {
         snapshot.cores = (raw["cores"] as? [NSNumber])?.map(\.doubleValue) ?? []
         snapshot.sensors = raw["sensors"] as? [String: Double] ?? [:]
         snapshot.energyChannels = raw["energyChannels"] as? [String: Double] ?? [:]
-        if let data = try? JSONSerialization.data(withJSONObject: raw["volumes"] ?? []), let volumes = try? JSONDecoder().decode([Volume].self, from: data) { snapshot.volumes = volumes }
-        return snapshot
+        snapshot.volumes = (raw["volumes"] as? [[String: Any]] ?? []).compactMap { item in
+            guard let name = item["name"] as? String,
+                  let total = (item["total"] as? NSNumber)?.doubleValue,
+                  let free = (item["available"] as? NSNumber)?.doubleValue,
+                  total > 0, total < Double(Int64.max), (0...total).contains(free) else { return nil }
+            return Volume(name: name, total: total, available: free)
+        }
+        return snapshot.validated
     }
 }
 
@@ -38,6 +51,9 @@ final class SensorWorker: @unchecked Sendable {
     private let worker = SensorWorker()
     private let widgetQueue = DispatchQueue(label: "local.macpulse.widget", qos: .utility)
     private let queue = DispatchQueue(label: "local.macpulse.sampling", qos: .utility)
+    private var session = SamplingSession()
+    private var lastSample: Snapshot?
+    private var stopped = false
     private var timer: DispatchSourceTimer?
     private var subscriptions = Set<AnyCancellable>()
     private var observers: [NSObjectProtocol] = []
@@ -50,17 +66,52 @@ final class SensorWorker: @unchecked Sendable {
         self.healthEngine = MacHealthEngine(defaults: healthDefaults)
         preferences.$interval.removeDuplicates().sink { [weak self] rate in self?.start(rate) }.store(in: &subscriptions)
         let center = NSWorkspace.shared.notificationCenter
-        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.stopForSleep() } })
-        observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in guard let self else { return }; self.paused = false; self.start(self.preferences.interval) } })
+        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.stopForSleep() } })
+        observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.wake() } })
     }
     func shutdown() {
-        timer?.cancel(); timer = nil
+        stopped = true
+        stopForSleep()
         subscriptions.removeAll()
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         observers.removeAll()
     }
-    private func stopForSleep() { paused = true; timer?.cancel(); timer = nil; queue.async { [worker] in worker.reset() } }
+    private func clearObservations() {
+        lastSample = nil
+        snapshot = Snapshot()
+        history = HistoryStore()
+        healthEngine.resetSession()
+        healthHistory = []
+        healthSnapshot = .initial
+        alerts.resetConditions()
+        batteryIntelligence.resetSession()
+        aneIntelligence.resetSession()
+        lastWidgetWrite = .distantPast
+        lastWidgetReload = .distantPast
+    }
+
+    private func stopForSleep() {
+        paused = true
+        session.invalidate()
+        timer?.cancel()
+        timer = nil
+        processMonitor?.setSuspended(true)
+        queue.async { [worker] in worker.reset() }
+        clearObservations()
+    }
+
+    private func wake() {
+        guard !stopped else { return }
+        if !paused { stopForSleep() }
+        paused = false
+        processMonitor?.setSuspended(false)
+        start(preferences.interval)
+    }
+
     private func start(_ interval: Double) {
+        guard !paused, !stopped else { return }
+        session.invalidate()
+        let token = session.generation
         timer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: interval, leeway: .milliseconds(100))
@@ -68,12 +119,22 @@ final class SensorWorker: @unchecked Sendable {
             let start = ProcessInfo.processInfo.systemUptime
             let snapshot = autoreleasepool { worker.sample() }
             let elapsed = (ProcessInfo.processInfo.systemUptime-start)*1000
-            Task { @MainActor [weak self] in self?.receive(snapshot, duration: elapsed) }
+            Task { @MainActor [weak self] in
+                guard let self, elapsed <= Snapshot.maxGap * 1000,
+                      self.session.accepts(token, date: snapshot.date, last: nil) else { return }
+                self.receive(snapshot, duration: elapsed)
+            }
         }
         self.timer = timer
         timer.resume()
     }
     private func receive(_ value: Snapshot, duration: Double) {
+        if let lastSample, !value.follows(lastSample) {
+            clearObservations()
+            processMonitor?.setSuspended(true)
+            processMonitor?.setSuspended(false)
+        }
+        lastSample = value
         batteryIntelligence.ingest(value)
         aneIntelligence.ingest(value)
         var enriched = value
@@ -81,24 +142,29 @@ final class SensorWorker: @unchecked Sendable {
         snapshot = enriched
         samplingMilliseconds = duration
         history.append(enriched)
-        healthSnapshot = healthEngine.evaluate(enriched, processes: processMonitor?.records ?? [])
+        healthSnapshot = healthEngine.evaluate(enriched, processes: processMonitor?.freshRecords(at: value.date) ?? [])
         healthHistory = healthEngine.history
         alerts.evaluate(enriched, health: healthSnapshot, preferences: preferences)
         if enriched.date.timeIntervalSince(lastWidgetWrite) >= 60 {
             let widget = WidgetSnapshot(date: enriched.date, cpu: enriched[.cpu], memory: enriched[.memory], battery: enriched[.battery], temperature: enriched[.cpuTemperature])
             lastWidgetWrite = enriched.date
             if WidgetSnapshot.isConfigured {
+                let token = session.generation
                 widgetQueue.async { [weak self] in
-                    let message: String
-                    do { try widget.write(); message = L10n.text("Shared snapshot updated") }
-                    catch { message = L10n.format("Shared container: %@", error.localizedDescription) }
-                    Task { @MainActor [weak self] in self?.widgetStatus = message }
+                    let failure: String?
+                    do { try widget.write(); failure = nil }
+                    catch { failure = L10n.format("Shared container: %@", error.localizedDescription) }
+                    Task { @MainActor [weak self] in
+                        guard let self, self.session.generation == token else { return }
+                        self.widgetStatus = failure ?? L10n.text("Shared snapshot updated")
+                        if failure == nil,
+                           widget.date.timeIntervalSince(self.lastWidgetReload) >= 900 {
+                            WidgetCenter.shared.reloadTimelines(ofKind: "MacPulseWidget")
+                            self.lastWidgetReload = widget.date
+                        }
+                    }
                 }
             } else { widgetStatus = L10n.text("Developer signing required for shared widget data") }
-        }
-        if WidgetSnapshot.isConfigured && enriched.date.timeIntervalSince(lastWidgetReload) >= 900 {
-            WidgetCenter.shared.reloadTimelines(ofKind: "MacPulseWidget")
-            lastWidgetReload = value.date
         }
     }
     var menuText: String {
