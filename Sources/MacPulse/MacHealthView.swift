@@ -75,10 +75,10 @@ struct MacHealthDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 HealthHero(snapshot: snapshot)
-                if snapshot.activeIssues.isEmpty {
+                if snapshot.activeIssues.isEmpty && snapshot.losses.isEmpty {
                     ContentUnavailableView(L10n.text(snapshot.overallScore == nil ? "Unavailable" : "health.noIssues"), systemImage: snapshot.overallScore == nil ? "questionmark.circle" : "checkmark.circle", description: Text(snapshot.summary))
                         .frame(minHeight: 150)
-                } else {
+                } else if !snapshot.activeIssues.isEmpty {
                     HealthIssuesSection(issues: snapshot.activeIssues)
                 }
                 HealthCategoriesSection(categories: snapshot.categories)
@@ -240,17 +240,34 @@ private struct HealthExplanationSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("health.whyScore")).font(.title2.weight(.semibold))
-            if snapshot.activeIssues.isEmpty {
-                Text(L10n.text(snapshot.overallScore == nil ? "Unavailable" : "health.noDeductions")).foregroundStyle(.secondary)
-            } else {
-                ForEach(snapshot.activeIssues) { issue in
+            if snapshot.overallScore == nil {
+                Text(L10n.text("health.model.partial")).foregroundStyle(.secondary)
+            } else if snapshot.losses.isEmpty {
+                Text(L10n.text("health.noDeductions")).foregroundStyle(.secondary)
+            }
+            ForEach(snapshot.losses) { loss in
+                VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(issue.title)
+                        Text(loss.title).fontWeight(.medium)
                         Spacer()
-                        Text("−\(issue.penalty)").monospacedDigit().foregroundStyle(issue.severity.tint)
+                        if snapshot.overallScore != nil {
+                            Text("−\(loss.points)").monospacedDigit()
+                        }
+                    }
+                    Text(loss.detail)
+                    HStack {
+                        Text(L10n.text("health.model.raw"))
+                        Text(loss.raw, format: .number.precision(.fractionLength(2)))
+                    }
+                    .font(.caption)
+                    if loss.duplicate {
+                        Text(L10n.text("health.model.merged") + " · " + L10n.text("health.model." + loss.group))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Text(L10n.text("health.diminishingWeights")).font(.caption).foregroundStyle(.secondary)
+            }
+            if !snapshot.losses.isEmpty && snapshot.overallScore != nil {
+                Text(L10n.text("health.model.formula")).font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(18)
