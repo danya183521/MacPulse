@@ -105,7 +105,10 @@ final class MacHealthEngineTests: XCTestCase {
         }
         XCTAssertEqual(result.primaryRootCause?.name, "DeveloperTool")
         XCTAssertEqual(result.activeIssues.first { $0.category == .compute }?.title, L10n.text("health.issue.correlatedCompute"))
-        XCTAssertGreaterThanOrEqual(result.activeIssues.count, 3)
+        // No discharge reference exists during this workload.
+        XCTAssertEqual(Set(result.activeIssues.map(\.id)), ["compute.cpu", "thermals.system"])
+        XCTAssertEqual(Set(result.losses.map(\.group)), ["compute", "heat"])
+        XCTAssertEqual(result.activeIssues.filter { $0.severity >= .high }.map(\.id), ["thermals.system"])
     }
 
     func testRecoveryClearsIssueAndScoreRisesSmoothly() {
@@ -251,7 +254,8 @@ final class MacHealthEngineTests: XCTestCase {
         let engine = MacHealthEngine(defaults: nil)
         _ = engine.evaluate(snapshot(0))
         _ = engine.evaluate(snapshot(10, swap: 4e9))
-        XCTAssertEqual(engine.evaluate(snapshot(25, swap: 4e9)).category(.memory).severity, .critical)
+        // A short swap jump cannot override green system pressure.
+        XCTAssertEqual(engine.evaluate(snapshot(25, swap: 4e9)).category(.memory).severity, .excellent)
         for t in [40.0, 55, 70] {
             var sample = snapshot(t)
             sample.values["swap"] = nil
@@ -478,6 +482,126 @@ final class MacHealthEngineTests: XCTestCase {
             let x = knot * 25
             XCTAssertEqual(HealthScore.storage(x - 1e-8, total: 1000),
                            HealthScore.storage(x + 1e-8, total: 1000), accuracy: 0.00001)
+        }
+    }
+
+    func testOrdinaryWorkIsNotAnAlarm() {
+        let engine = MacHealthEngine(defaults: nil)
+        var alerts = HealthAlertPolicy()
+        var result = MacHealthSnapshot.initial
+        for t in stride(from: 0, through: 340, by: 5) {
+            let busy = t >= 160
+            var sample = snapshot(Double(t), cpu: busy ? 100 : 5, batteryPower: busy ? -32 : -6)
+            sample.values["gpu"] = busy ? 100 : 5
+            sample.values["anePower"] = busy ? 5 : 0.1
+            sample.values["diskRead"] = busy ? 2e9 : 0
+            result = engine.evaluate(sample)
+            XCTAssertTrue(alerts.evaluate(result).isEmpty)
+            XCTAssertFalse(result.activeIssues.contains { $0.id == "battery.drain" || $0.severity >= .high })
+        }
+        XCTAssertEqual(result.overallScore, 84)
+        XCTAssertEqual(result.category(.storage).score, 100)
+        XCTAssertEqual(result.category(.storage).severity, .excellent)
+        XCTAssertTrue(Set(result.activeIssues.map(\.id)).isSuperset(of: ["compute.cpu", "compute.gpu", "compute.ane", "storage.activity"]))
+    }
+
+    func testGreenSwapGrowthAndPressureAlertDelay() {
+        let engine = MacHealthEngine(defaults: nil)
+        var alerts = HealthAlertPolicy()
+        for t in stride(from: 0, through: 120, by: 10) {
+            let result = engine.evaluate(snapshot(Double(t), swap: 1e9 + Double(t) * 25e6))
+            XCTAssertEqual(result.overallScore, 100)
+            XCTAssertTrue(result.activeIssues.isEmpty)
+            XCTAssertTrue(alerts.evaluate(result).isEmpty)
+            if t == 120 { XCTAssertTrue(result.category(.memory).evidence.contains { $0.id == "swap-growth" }) }
+        }
+        for t in [125.0, 135, 140] {
+            let result = engine.evaluate(snapshot(t, pressure: 4, swap: 4e9))
+            XCTAssertEqual(result.activeIssues.first?.severity, .critical)
+            XCTAssertEqual(result.overallSeverity, .critical)
+            XCTAssertEqual(alerts.evaluate(result).count, t == 140 ? 1 : 0)
+        }
+    }
+
+    func testIdleDrainRequiresReferenceAndContinuousEvidence() {
+        for calibrated in [true, false] {
+            let engine = MacHealthEngine(defaults: nil)
+            var policy = HealthAlertPolicy()
+            var events = [String]()
+            for t in stride(from: 0, through: 240, by: 5) {
+                let result = engine.evaluate(snapshot(Double(t), batteryPower: calibrated && t <= 120 ? -6 : -32))
+                events += policy.evaluate(result).map(\.id)
+                if t == 240 { XCTAssertEqual(result.overallScore, calibrated ? 65 : 100) }
+            }
+            XCTAssertEqual(events, calibrated ? ["health.battery.drain"] : [])
+        }
+    }
+
+    func testIdleDrainStopsWhenWorkOrChargingStarts() {
+        let engine = MacHealthEngine(defaults: nil)
+        var policy = HealthAlertPolicy()
+        for t in stride(from: 0, through: 240, by: 5) {
+            _ = policy.evaluate(engine.evaluate(snapshot(Double(t), batteryPower: t <= 120 ? -6 : -32)))
+        }
+        for t in stride(from: 245, through: 325, by: 5) {
+            var sample = snapshot(Double(t), cpu: t < 280 ? 100 : 8, batteryPower: -32)
+            sample.values["charging"] = t < 280 ? 0 : 1
+            let result = engine.evaluate(sample)
+            XCTAssertFalse(result.activeIssues.contains { $0.id == "battery.drain" })
+            XCTAssertTrue(policy.evaluate(result).isEmpty)
+        }
+    }
+
+    func testMemoryNotificationRecoveryAndBatteryThresholdRemainIndependent() {
+        let engine = MacHealthEngine(defaults: nil)
+        var policy = HealthAlertPolicy()
+        var custom = AlertPolicy()
+        var ids = [String]()
+        for t in stride(from: 0, through: 50, by: 5) {
+            var sample = snapshot(Double(t), pressure: t < 20 ? 4 : 1)
+            sample.values["battery"] = 10
+            let result = engine.evaluate(sample)
+            ids += policy.evaluate(result).map(\.id)
+            ids += custom.evaluate(sample, temperature: 90, battery: 15, storage: 10).map(\.id)
+            if t >= 20 {
+                XCTAssertEqual(result.overallScore, 100)
+                XCTAssertTrue(result.activeIssues.isEmpty)
+            }
+        }
+        XCTAssertEqual(ids, ["health.memory.pressure", "battery", "health.recovered.memory.pressure"])
+    }
+
+    func testKnownReserveLossDoesNotSwitchToHealthyFallback() {
+        let engine = MacHealthEngine(defaults: nil)
+        let known = engine.evaluate(snapshot(0, storageAvailable: 22e9))
+        XCTAssertEqual(known.overallScore, 99)
+        var missing = snapshot(5, storageAvailable: 22e9)
+        missing.values["storageTotal"] = nil
+        XCTAssertNil(engine.evaluate(missing).overallScore)
+        let restored = engine.evaluate(snapshot(10, storageAvailable: 22e9))
+        XCTAssertEqual(restored.overallScore, known.overallScore)
+        XCTAssertTrue(restored.recoveredIDs.isEmpty)
+        XCTAssertEqual(MacHealthEngine(defaults: nil).evaluate(missing).overallScore, 100)
+    }
+
+    func testLostContextDoesNotImproveScore() {
+        for key in ["storageTotal", "memoryTotal", "swap", "gpu", "externalPower", "batteryPower", "charging"] {
+            let engine = MacHealthEngine(defaults: nil)
+            var sample = Snapshot()
+            for t in stride(from: 0, through: 240, by: 10) {
+                let memory = key == "memoryTotal" || key == "swap"
+                sample = snapshot(Double(t), pressure: memory ? 2 : 1, swap: 1e9 + Double(t) * 1e7,
+                                  batteryPower: t <= 120 ? -6 : -32, storageAvailable: 22e9)
+                sample.values["charging"] = 0
+                _ = engine.evaluate(sample)
+            }
+            sample.values[key] = nil
+            for _ in 0..<4 {
+                sample.date.addTimeInterval(10)
+                let partial = engine.evaluate(sample)
+                XCTAssertNil(partial.overallScore, key)
+                XCTAssertTrue(partial.recoveredIDs.isEmpty)
+            }
         }
     }
 

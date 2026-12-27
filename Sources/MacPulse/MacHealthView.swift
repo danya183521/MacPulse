@@ -137,7 +137,7 @@ private struct HealthIssueCard: View {
             HStack {
                 Label(issue.title, systemImage: issue.category.symbol).font(.headline)
                 Spacer()
-                Text(issue.severity.title).font(.caption.weight(.semibold)).foregroundStyle(issue.severity.tint)
+                Text(issue.isObservation ? L10n.text("health.observation") : issue.severity.title).font(.caption.weight(.semibold)).foregroundStyle(issue.severity.tint)
             }
             Text(issue.summary).foregroundStyle(.secondary)
             if let root = issue.rootCause {

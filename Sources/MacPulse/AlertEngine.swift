@@ -52,9 +52,10 @@ struct HealthAlertPolicy {
 
     mutating func evaluate(_ health: MacHealthSnapshot, customSent: [String: Date] = [:], blockedRecovery: Set<String> = []) -> [AlertEvent] {
         let significant = health.activeIssues.filter { $0.severity >= .high }
-        let current = Set(health.activeIssues.map(\.id))
+        let current = Set(health.activeIssues.map(\.id)).union(health.recoveringIDs)
         var events: [AlertEvent] = []
         for issue in significant {
+            if issue.id == "memory.pressure" && issue.duration < HealthThresholds.memoryMinimumDuration { continue }
             if let key = AlertPolicy.aliases.first(where: { $0.value == issue.id })?.key,
                let date = customSent[key], health.timestamp.timeIntervalSince(date) < 3600 { continue }
             let eventID = "health.\(issue.id)"
