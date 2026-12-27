@@ -86,6 +86,7 @@ final class SensorWorker: @unchecked Sendable {
         alerts.resetConditions()
         batteryIntelligence.resetSession()
         aneIntelligence.resetSession()
+        widgetStatus = L10n.text(WidgetSnapshot.isConfigured ? "Waiting for first snapshot" : "Developer signing required for shared widget data")
         lastWidgetWrite = .distantPast
         lastWidgetReload = .distantPast
     }
@@ -129,6 +130,8 @@ final class SensorWorker: @unchecked Sendable {
         timer.resume()
     }
     private func receive(_ value: Snapshot, duration: Double) {
+        if let uptime = value.values["uptime"], let previous = lastSample?.values["uptime"],
+           uptime <= previous { return }
         if let lastSample, !value.follows(lastSample) {
             clearObservations()
             processMonitor?.setSuspended(true)

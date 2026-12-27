@@ -11,6 +11,10 @@ struct AlertPolicy {
     init(lastSent: [String: Date] = [:]) { sent = lastSent }
     mutating func resetConditions() { since.removeAll() }
     mutating func evaluate(_ snapshot: Snapshot, temperature: Double, battery: Double, storage: Double, healthSent: [String: Date] = [:]) -> [AlertEvent] {
+        guard (60...110).contains(temperature), (5...40).contains(battery), (5...100).contains(storage) else {
+            resetConditions()
+            return []
+        }
         let snapshot = snapshot.validated
         if let previous, !snapshot.follows(previous) { resetConditions() }
         previous = snapshot

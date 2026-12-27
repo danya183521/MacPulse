@@ -271,7 +271,8 @@ private struct HealthScoreChart: View {
                 Chart(points) { point in
                     LineMark(
                         x: .value(L10n.text("Time"), point.date),
-                        y: .value(L10n.text("health.score"), point.overallScore)
+                        y: .value(L10n.text("health.score"), point.overallScore),
+                        series: .value("segment", point.segment)
                     )
                     .foregroundStyle(Color.accentColor)
                     .interpolationMethod(.monotone)

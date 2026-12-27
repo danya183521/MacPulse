@@ -111,6 +111,24 @@ final class MacPulseTests: XCTestCase {
         worker.reset(); let reset = worker.sample(); XCTAssertNil(reset[.cpu]); XCTAssertNil(reset[.download])
     }
 
+    @MainActor func testNativeProcessMonitorSuspensionAndStop() async throws {
+        let monitor = ProcessMonitor()
+        monitor.startBackground()
+        monitor.start(interval: 1)
+        monitor.restartIfNeeded(interval: 2)
+        monitor.setSuspended(true)
+        monitor.stop()
+        XCTAssertFalse(monitor.isSampling)
+        monitor.setSuspended(false)
+        XCTAssertTrue(monitor.isSampling)
+        monitor.stopBackground()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(monitor.isSampling)
+        XCTAssertNil(monitor.lastUpdated)
+        XCTAssertTrue(monitor.records.isEmpty)
+        XCTAssertTrue(monitor.history.isEmpty)
+    }
+
     func testProcessSamplerEnumeratesCurrentProcessAndKeepsNetworkUnavailable() throws {
         let sampler = ProcessSampler()
         let first = sampler.sample()

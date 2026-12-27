@@ -120,7 +120,7 @@ final class ProcessSampler: @unchecked Sendable {
             let task = taskInfo(pid)
             let path = executablePath(pid)
             let name = path?.split(separator: "/").last.map(String.init) ?? base.name
-            let startDate = Date(timeIntervalSince1970: TimeInterval(base.startSeconds) + TimeInterval(base.startMicroseconds) / 1_000_000)
+            let startDate = base.startSeconds == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(base.startSeconds) + TimeInterval(base.startMicroseconds) / 1_000_000)
             let counters = Counters(startDate: startDate,
                                     userTime: usage.userTime,
                                     systemTime: usage.systemTime,
@@ -131,7 +131,7 @@ final class ProcessSampler: @unchecked Sendable {
             current[pid] = counters
 
             let old = previous[pid]
-            let sameProcess = old?.startDate == startDate
+            let sameProcess = base.startSeconds > 0 && old?.startDate == startDate
             let elapsed = old.map { uptime - $0.uptime } ?? 0
             let cpu: Double?
             let wakeupsRate: Double?

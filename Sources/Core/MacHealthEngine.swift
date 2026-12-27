@@ -134,6 +134,7 @@ struct HealthCategorySnapshot: Identifiable, Equatable {
 }
 
 struct HealthHistoryPoint: Identifiable, Equatable {
+    let segment: Int
     let date: Date
     let overallScore: Int
     let categoryScores: [HealthCategory: Int]
@@ -265,10 +266,13 @@ final class MacHealthEngine {
     private var baseline = HealthBaselineArchive()
     private var previousSample: Snapshot?
     private var observed = Set<String>()
+    private var required: [HealthCategory: Set<String>] = [:]
+    private var incomplete = Set<HealthCategory>()
     private var recoveredIDs = Set<String>()
     private var conditions: [String: HealthCondition] = [:]
     private var stableRootCauses: [String: HealthRootCause] = [:]
     private var rawHistory: [HealthRawPoint] = []
+    private var segment = 0
     private(set) var history: [HealthHistoryPoint] = []
     private var previousOverallScore: Double?
     private var previousCategoryScores: [HealthCategory: Double] = [:]
@@ -282,7 +286,10 @@ final class MacHealthEngine {
     }
 
     func resetSession() {
+        segment = 0
         previousSample = nil
+        required.removeAll()
+        incomplete.removeAll()
         conditions.removeAll()
         stableRootCauses.removeAll()
         rawHistory.removeAll()
@@ -298,6 +305,7 @@ final class MacHealthEngine {
         observed.removeAll()
         recoveredIDs.removeAll()
         appendRaw(snapshot)
+        checkContinuity(snapshot)
         var categories = [
             analyzeCompute(snapshot, processes: processes),
             analyzeMemory(snapshot, processes: processes),
@@ -312,7 +320,7 @@ final class MacHealthEngine {
         let issues = categories.flatMap(\.issues).sorted(by: issueOrder)
         let rawOverall = overallScore(for: issues)
         let cappedOverall = applyCriticalCaps(rawOverall, issues: issues)
-        let sufficient = snapshot[.cpu] != nil && snapshot.values["pressure"] != nil &&
+        let sufficient = incomplete.isEmpty && snapshot[.cpu] != nil && snapshot.values["pressure"] != nil &&
             snapshot.values["thermalState"] != nil && snapshot[.storageAvailable] != nil
         if !sufficient { previousOverallScore = nil }
         let overall = sufficient ? smoothOverall(cappedOverall, hasCritical: issues.contains { $0.severity == .critical }) : nil
@@ -321,7 +329,9 @@ final class MacHealthEngine {
         let secondary = secondaryFactors(from: issues, excluding: primary)
         let recommendations = uniqueRecommendations(issues.compactMap(\.recommendation))
         let severity = overall.map { HealthSeverity.score($0) } ?? .unavailable
-        let title = !sufficient ? severity.title : state.samples < HealthThresholds.baselineMinimumSamples && issues.isEmpty ? state.title : severity.title
+        let title: String
+        if sufficient, case .learning = state, issues.isEmpty { title = state.title }
+        else { title = severity.title }
         let summary = !sufficient && issues.isEmpty ? severity.title : summary(for: issues, baselineState: state)
         let result = MacHealthSnapshot(
             recoveredIDs: recoveredIDs,
@@ -340,6 +350,30 @@ final class MacHealthEngine {
         appendHistory(result)
         updateBaseline(snapshot, categories: categories)
         return result
+    }
+
+    // A surviving sibling (e.g. GPU temperature) cannot confirm that a lost
+    // signal (e.g. hot CPU) returned to normal. Keep the gap visible until
+    // the signal returns, but require a new observation window.
+    private func checkContinuity(_ snapshot: Snapshot) {
+        guard let values = rawHistory.last?.values else { return }
+        let signals: [(String, HealthCategory, String)] = [
+            ("compute.cpu", .compute, "cpu"), ("compute.gpu", .compute, "gpu"),
+            ("compute.ane", .compute, "anePower"), ("battery.temperature", .battery, "batteryTemperature"),
+            ("battery.drain", .battery, "batteryPower"), ("battery.drain", .battery, "externalPower"),
+            ("storage.activity", .storage, "diskActivity"), ("storage.low", .storage, "storageAvailable")
+        ]
+        for (id, category, key) in signals {
+            if conditions[id]?.surfaced == true { required[category, default: []].insert(key) }
+        }
+        incomplete.removeAll()
+        for (category, keys) in required {
+            let missing = keys.filter { values[$0] == nil && snapshot.values[$0] == nil }
+            if !missing.isEmpty { incomplete.insert(category) }
+            if category != .thermals && category != .memory { required[category] = missing }
+        }
+        if incomplete.contains(.memory) { conditions["memory.pressure"] = nil }
+        if incomplete.contains(.thermals) { conditions["thermals.system"] = nil }
     }
 
     private var baselineState: HealthBaselineState {
@@ -404,6 +438,7 @@ final class MacHealthEngine {
         if let swap = finite(snapshot[.swap]) { evidence.append(.init(id: "swap", label: L10n.text("metric.swap"), value: Metric.swap.format(swap), detail: nil)) }
         if let compressed = finite(snapshot[.compressed]) { evidence.append(.init(id: "compressed", label: L10n.text("metric.compressed"), value: Metric.compressed.format(compressed), detail: nil)) }
         let growth = growth("swap", seconds: 15 * 60)
+        if (growth ?? 0) >= HealthThresholds.swapRapidGrowth { required[.memory] = ["swap"] }
         let triggered = pressure == 4 || pressure == 2 || (growth ?? 0) >= HealthThresholds.swapRapidGrowth
         let root = processRoot(for: "memory.pressure", processes: processes, kind: .memory, totalMemory: snapshot[.memoryTotal], activelyTriggered: triggered)
         if pressure >= 0 || triggered, let duration = observe("memory.pressure", triggered: triggered, recovered: pressure == 1 && (growth ?? 0) < HealthThresholds.swapRapidGrowth * 0.5, minimum: HealthThresholds.memoryMinimumDuration, date: snapshot.date) {
@@ -416,6 +451,7 @@ final class MacHealthEngine {
             } ?? HealthRecommendation(id: "memory.pressure", title: L10n.text("health.recommendation.reduceMemory"), detail: L10n.text("health.recommendation.reduceMemoryGeneric"))
             issues.append(.init(id: "memory.pressure", category: .memory, severity: severity, title: L10n.text(critical ? "health.issue.criticalMemory" : "health.issue.memoryPressure"), summary: L10n.text(critical ? "health.issue.criticalMemorySummary" : "health.issue.memoryPressureSummary"), duration: duration, penalty: critical ? 58 : 34, evidence: issueEvidence, rootCause: root, recommendation: recommendation))
         }
+        if conditions["memory.pressure"] == nil && !incomplete.contains(.memory) { required[.memory] = nil }
         let available = pressure >= 0 || triggered
         return category(.memory, evidence: evidence, issues: issues, trend: trend("swap", minimumDelta: 256 * 1_024 * 1_024), available: available)
     }
@@ -428,15 +464,21 @@ final class MacHealthEngine {
         let temperatures: [(String, String, Double?)] = [
             ("cpu-temperature", L10n.text("metric.cpuTemperature"), snapshot[.cpuTemperature]),
             ("gpu-temperature", L10n.text("metric.gpuTemperature"), snapshot[.gpuTemperature]),
-            ("soc-temperature", L10n.text("health.evidence.socTemperature"), socTemperature(snapshot)),
+            ("soc-temperature", L10n.text("health.evidence.socTemperature"), rawHistory.last?.values["socTemperature"]),
             ("battery-temperature", L10n.text("metric.batteryTemperature"), snapshot[.batteryTemperature])
         ]
         for (id, label, value) in temperatures { if let value = finite(value) { evidence.append(.init(id: id, label: label, value: String(format: "%.1f°C", locale: Locale.current, value), detail: nil)) } }
-        let siliconMaximum = [snapshot[.cpuTemperature], snapshot[.gpuTemperature], socTemperature(snapshot)].compactMap(finite).max()
+        let silicon = ["cpuTemperature", "gpuTemperature", "socTemperature"]
+        for key in silicon {
+            if let value = rawHistory.last?.values[key], value >= HealthThresholds.temperatureElevated {
+                required[.thermals, default: []].insert(key)
+            }
+        }
+        let siliconMaximum = silicon.compactMap { rawHistory.last?.values[$0] }.max()
         let hot = (siliconMaximum ?? 0) >= HealthThresholds.temperatureElevated
         let systemElevated = thermalState >= ProcessInfo.ThermalState.fair.rawValue
         let minimum: TimeInterval = thermalState >= ProcessInfo.ThermalState.serious.rawValue ? 0 : HealthThresholds.thermalMinimumDuration
-        if thermalState >= 0 || hot, let duration = observe("thermals.system", triggered: hot || systemElevated, recovered: thermalState == ProcessInfo.ThermalState.nominal.rawValue && siliconMaximum.map { $0 < 78 } == true, minimum: minimum, date: snapshot.date) {
+        if thermalState >= 0 || hot, let duration = observe("thermals.system", triggered: hot || systemElevated, recovered: thermalState == ProcessInfo.ThermalState.nominal.rawValue && (siliconMaximum.map { $0 < 78 } ?? true), minimum: minimum, date: snapshot.date) {
             let severity: HealthSeverity
             let penalty: Int
             if thermalState >= ProcessInfo.ThermalState.critical.rawValue || (siliconMaximum ?? 0) >= HealthThresholds.temperatureCritical { severity = .critical; penalty = 66 }
@@ -444,6 +486,7 @@ final class MacHealthEngine {
             else { severity = .elevated; penalty = 16 }
             issues.append(.init(id: "thermals.system", category: .thermals, severity: severity, title: L10n.text("health.issue.elevatedTemperature"), summary: L10n.format("health.issue.thermalSustained", formatDuration(duration)), duration: duration, penalty: penalty, evidence: evidence, rootCause: nil, recommendation: .init(id: "thermals.system", title: L10n.text("health.recommendation.coolMac"), detail: L10n.text("health.recommendation.reduceThermalLoad"))))
         }
+        if conditions["thermals.system"] == nil && !incomplete.contains(.thermals) { required[.thermals] = nil }
         let available = thermalState >= 0 || siliconMaximum != nil
         return category(.thermals, evidence: evidence, issues: issues, trend: trend("cpuTemperature", minimumDelta: 4), available: available)
     }
@@ -495,21 +538,25 @@ final class MacHealthEngine {
             else { severity = .elevated; penalty = 20 }
             issues.append(.init(id: "storage.low", category: .storage, severity: severity, title: L10n.text("health.issue.lowStorage"), summary: L10n.format("health.issue.lowStorageSummary", Metric.storageAvailable.format(availableBytes)), duration: duration, penalty: penalty, evidence: evidence, rootCause: nil, recommendation: .init(id: "storage.low", title: L10n.text("health.recommendation.freeStorage"), detail: L10n.text("health.recommendation.freeStorageDetail"))))
         }
-        let disk = (finite(snapshot[.diskRead]) ?? 0) + (finite(snapshot[.diskWrite]) ?? 0)
-        if snapshot[.diskRead] != nil || snapshot[.diskWrite] != nil { evidence.append(.init(id: "disk-activity", label: L10n.text("health.evidence.diskActivity"), value: Metric.diskRead.format(disk), detail: nil)) }
-        let diskBaseline = baseline.metrics["diskActivity"]
-        let diskThreshold = diskBaseline?.isReady == true ? max(100_000_000, diskBaseline!.mean + max(100_000_000, diskBaseline!.deviation * 3)) : HealthThresholds.diskAbsoluteHigh
-        let diskTriggered = disk >= diskThreshold
-        let root = processRoot(for: "storage.activity", processes: processes, kind: .disk, activelyTriggered: diskTriggered)
-        if snapshot[.diskRead] != nil && snapshot[.diskWrite] != nil, let duration = observe("storage.activity", triggered: diskTriggered, recovered: disk < diskThreshold * 0.6, minimum: HealthThresholds.diskMinimumDuration, date: snapshot.date) {
-            issues.append(.init(id: "storage.activity", category: .storage, severity: disk >= diskThreshold * 2 ? .high : .elevated, title: L10n.text("health.issue.heavyDisk"), summary: L10n.format("health.issue.diskSustained", formatDuration(duration)), duration: duration, penalty: disk >= diskThreshold * 2 ? 26 : 13, evidence: [.init(id: "disk-rate", label: L10n.text("health.evidence.diskActivity"), value: Metric.diskRead.format(disk), detail: diskBaseline?.isReady == true ? L10n.text("health.evidence.aboveBaseline") : L10n.text("health.evidence.absoluteSafetyRule"))], rootCause: root, recommendation: .init(id: "storage.activity", title: L10n.text("health.recommendation.reduceDisk"), detail: root.map { L10n.format("health.recommendation.diskProcess", $0.name) } ?? L10n.text("health.recommendation.reduceDiskGeneric"))))
+        if let disk = rawHistory.last?.values["diskActivity"] {
+            evidence.append(.init(id: "disk-activity", label: L10n.text("health.evidence.diskActivity"), value: Metric.diskRead.format(disk), detail: nil))
+            let diskBaseline = baseline.metrics["diskActivity"]
+            let diskThreshold = diskBaseline?.isReady == true ? max(100_000_000, diskBaseline!.mean + max(100_000_000, diskBaseline!.deviation * 3)) : HealthThresholds.diskAbsoluteHigh
+            let diskTriggered = disk >= diskThreshold
+            let root = processRoot(for: "storage.activity", processes: processes, kind: .disk, activelyTriggered: diskTriggered)
+            if let duration = observe("storage.activity", triggered: diskTriggered, recovered: disk < diskThreshold * 0.6, minimum: HealthThresholds.diskMinimumDuration, date: snapshot.date) {
+                issues.append(.init(id: "storage.activity", category: .storage, severity: disk >= diskThreshold * 2 ? .high : .elevated, title: L10n.text("health.issue.heavyDisk"), summary: L10n.format("health.issue.diskSustained", formatDuration(duration)), duration: duration, penalty: disk >= diskThreshold * 2 ? 26 : 13, evidence: [.init(id: "disk-rate", label: L10n.text("health.evidence.diskActivity"), value: Metric.diskRead.format(disk), detail: diskBaseline?.isReady == true ? L10n.text("health.evidence.aboveBaseline") : L10n.text("health.evidence.absoluteSafetyRule"))], rootCause: root, recommendation: .init(id: "storage.activity", title: L10n.text("health.recommendation.reduceDisk"), detail: root.map { L10n.format("health.recommendation.diskProcess", $0.name) } ?? L10n.text("health.recommendation.reduceDiskGeneric"))))
+            }
         }
-        let available = availableBytes != nil || snapshot[.diskRead] != nil || snapshot[.diskWrite] != nil
+        let available = availableBytes != nil || rawHistory.last?.values["diskActivity"] != nil
         return category(.storage, evidence: evidence, issues: issues, trend: trend("diskActivity", minimumDelta: 50_000_000), available: available)
     }
 
     private func category(_ category: HealthCategory, evidence: [HealthEvidence], issues: [HealthIssue], trend: HealthTrend, available: Bool) -> HealthCategorySnapshot {
-        guard available else { return .init(category: category, score: nil, severity: .unavailable, status: L10n.text("Unavailable"), evidence: evidence, trend: .unavailable, issues: issues) }
+        guard available && (!incomplete.contains(category) || !issues.isEmpty) else {
+            previousCategoryScores[category] = nil
+            return .init(category: category, score: nil, severity: .unavailable, status: L10n.text("Unavailable"), evidence: evidence, trend: .unavailable, issues: issues)
+        }
         let rawScore = max(0, 100 - issues.reduce(0) { $0 + $1.penalty })
         let previous = previousCategoryScores[category]
         let alpha = previous.map { Double(rawScore) < $0 ? 0.65 : 0.25 } ?? 1
@@ -582,7 +629,7 @@ final class MacHealthEngine {
             }
         }
         let scored = grouped.values.sorted { $0.value > $1.value }
-        guard let first = scored.first else { return nil }
+        guard let first = scored.first, first.value < Double(Int64.max) else { return nil }
         switch kind {
         case .cpu where first.value < 5: return nil
         case .memory where first.value < 50 * 1_024 * 1_024: return nil
@@ -642,16 +689,26 @@ final class MacHealthEngine {
     private func appendRaw(_ snapshot: Snapshot) {
         var values = snapshot.values
         if let read = snapshot[.diskRead], let write = snapshot[.diskWrite] { values["diskActivity"] = read + write }
-        if let batteryPower = snapshot[.batteryPower] { values["batteryPower"] = batteryPower }
+        values["socTemperature"] = socTemperature(snapshot)
+        if snapshot.values["externalPower"] != 0 || (snapshot[.batteryPower] ?? 0) >= 0 {
+            values["batteryPower"] = nil
+        }
         rawHistory.append(.init(date: snapshot.date, values: values))
         rawHistory.removeAll { $0.date < snapshot.date.addingTimeInterval(-HealthThresholds.historySeconds) }
         if rawHistory.count > HealthThresholds.historyLimit { rawHistory.removeFirst(rawHistory.count - HealthThresholds.historyLimit) }
     }
 
     private func appendHistory(_ snapshot: MacHealthSnapshot) {
-        guard let score = snapshot.overallScore else { history.removeAll(); return }
-        history.append(.init(date: snapshot.timestamp, overallScore: score, categoryScores: Dictionary(uniqueKeysWithValues: snapshot.categories.compactMap { item in item.score.map { (item.category, $0) } }), activeIssueCount: snapshot.activeIssues.count))
-        history.removeAll { $0.date < snapshot.timestamp.addingTimeInterval(-HealthThresholds.historySeconds) }
+        let cutoff = snapshot.timestamp.addingTimeInterval(-HealthThresholds.historySeconds)
+        history.removeAll { $0.date < cutoff }
+        guard let score = snapshot.overallScore else {
+            if history.last?.segment == segment { segment += 1 }
+            return
+        }
+        let scores = snapshot.categories.compactMap { item in item.score.map { (item.category, $0) } }
+        history.append(.init(segment: segment, date: snapshot.timestamp, overallScore: score,
+                             categoryScores: Dictionary(uniqueKeysWithValues: scores),
+                             activeIssueCount: snapshot.activeIssues.count))
         if history.count > HealthThresholds.historyLimit { history.removeFirst(history.count - HealthThresholds.historyLimit) }
     }
 
@@ -675,9 +732,8 @@ final class MacHealthEngine {
     private func rollingPeak(_ key: String, seconds: TimeInterval) -> Double? { rollingValues(key, seconds: seconds).max() }
 
     private func growth(_ key: String, seconds: TimeInterval) -> Double? {
-        guard let end = rawHistory.last, let endValue = end.values[key] else { return nil }
-        let candidates = rawHistory.filter { $0.date >= end.date.addingTimeInterval(-seconds) }
-        guard let startValue = candidates.first?.values[key], candidates.count > 1 else { return nil }
+        let values = rollingValues(key, seconds: seconds)
+        guard values.count > 1, let startValue = values.first, let endValue = values.last else { return nil }
         return max(0, endValue - startValue)
     }
 

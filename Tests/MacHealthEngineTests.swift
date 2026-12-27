@@ -162,6 +162,14 @@ final class MacHealthEngineTests: XCTestCase {
         XCTAssertTrue(policy.evaluate(restored).isEmpty)
     }
 
+    func testInvalidNativeValuesAreExcluded() {
+        let sample = Snapshot(values: ["cpu": 101, "gpu": .nan, "anePower": 1000, "batteryPower": -12,
+                                      "diskRead": -1, "storageAvailable": 12, "storageTotal": 10,
+                                      "pressure": 3, "cpuTemperature": 0]).validated
+        XCTAssertEqual(sample.values, ["batteryPower": -12, "storageTotal": 10])
+        XCTAssertEqual(Metric.memoryUsed.format(Double(Int64.max)), "—")
+    }
+
     func testMissingAndPartialScores() {
         let engine = MacHealthEngine(defaults: nil)
         XCTAssertNil(MacHealthSnapshot.initial.overallScore)
@@ -210,6 +218,46 @@ final class MacHealthEngineTests: XCTestCase {
             ids += policy.evaluate(engine.evaluate(sample), customSent: custom.sent).map(\.id)
         }
         XCTAssertEqual(ids, ["health.storage.low", "temperature"])
+    }
+
+    func testHistoryBreaksAtMissingSample() {
+        let engine = MacHealthEngine(defaults: nil)
+        _ = engine.evaluate(snapshot(0))
+        _ = engine.evaluate(Snapshot(date: start.addingTimeInterval(2)))
+        _ = engine.evaluate(snapshot(4))
+        XCTAssertEqual(engine.history.map(\.segment), [0, 1])
+        XCTAssertEqual(engine.history.map(\.overallScore), [100, 100])
+    }
+
+    func testCoolGPUCannotRecoverMissingHotCPU() {
+        let engine = MacHealthEngine(defaults: nil)
+        var policy = HealthAlertPolicy()
+        for t in stride(from: 0.0, through: 45, by: 15) {
+            _ = policy.evaluate(engine.evaluate(snapshot(t, cpuTemperature: 102)))
+        }
+        for t in stride(from: 60.0, through: 120, by: 15) {
+            var sample = snapshot(t)
+            sample.values["cpuTemperature"] = nil
+            let result = engine.evaluate(sample)
+            XCTAssertNil(result.overallScore)
+            XCTAssertNil(result.category(.thermals).score)
+            XCTAssertTrue(policy.evaluate(result).isEmpty)
+        }
+        XCTAssertNotNil(engine.evaluate(snapshot(125)).overallScore)
+    }
+
+    func testSwapLossCannotConfirmRecovery() {
+        let engine = MacHealthEngine(defaults: nil)
+        _ = engine.evaluate(snapshot(0))
+        _ = engine.evaluate(snapshot(10, swap: 4e9))
+        XCTAssertEqual(engine.evaluate(snapshot(25, swap: 4e9)).category(.memory).severity, .critical)
+        for t in [40.0, 55, 70] {
+            var sample = snapshot(t)
+            sample.values["swap"] = nil
+            let result = engine.evaluate(sample)
+            XCTAssertTrue(result.recoveredIDs.isEmpty)
+            XCTAssertNil(result.category(.memory).score)
+        }
     }
 
     func testPIDReuseBreaksHistory() {

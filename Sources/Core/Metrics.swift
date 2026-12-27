@@ -132,6 +132,9 @@ struct Snapshot: Codable {
             default: return value >= 0 && (!key.hasSuffix("Power") || value < 1000)
             }
         }
+        if let free = result[.storageAvailable], let total = result[.storageTotal], free > total {
+            result.values["storageAvailable"] = nil
+        }
         result.sensors = sensors.filter { $0.value > 0 && $0.value < 150 }
         return result
     }

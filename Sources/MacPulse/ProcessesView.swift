@@ -254,5 +254,5 @@ private func bytes(_ value: UInt64?) -> String {
 
 private func rate(_ value: Double?) -> String {
     guard let value, value.isFinite else { return "—" }
-    return ByteCountFormatter.string(fromByteCount: Int64(min(value, Double(Int64.max))), countStyle: .binary) + "/s"
+    return ByteCountFormatter.string(fromByteCount: Int64(min(value, Double(Int64.max).nextDown)), countStyle: .binary) + "/s"
 }
