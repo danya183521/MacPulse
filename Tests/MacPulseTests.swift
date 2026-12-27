@@ -12,6 +12,9 @@ final class MacPulseTests: XCTestCase {
         var policy = AlertPolicy(lastSent: ["temperature": now])
         _ = policy.evaluate(Snapshot(date: now, values: ["cpuTemperature": 95]), temperature: 90, battery: 15, storage: 10)
         XCTAssertTrue(policy.evaluate(Snapshot(date: now.addingTimeInterval(31), values: ["cpuTemperature": 95]), temperature: 90, battery: 15, storage: 10).isEmpty)
+        for t in [3571.0, 3586] {
+            XCTAssertTrue(policy.evaluate(Snapshot(date: now.addingTimeInterval(t), values: ["cpuTemperature": 95]), temperature: 90, battery: 15, storage: 10).isEmpty)
+        }
         XCTAssertEqual(policy.evaluate(Snapshot(date: now.addingTimeInterval(3601), values: ["cpuTemperature": 95]), temperature: 90, battery: 15, storage: 10).count, 1)
     }
     func testHistoryBoundAndExpiry() {
@@ -39,11 +42,13 @@ final class MacPulseTests: XCTestCase {
         let start = Date()
         func snapshot(_ seconds: Double, _ cpu: Double = 95) -> Snapshot { Snapshot(date: start.addingTimeInterval(seconds), values: ["cpuTemperature": cpu]) }
         XCTAssertTrue(policy.evaluate(snapshot(0), temperature: 90, battery: 15, storage: 10).isEmpty)
+        XCTAssertTrue(policy.evaluate(snapshot(15), temperature: 90, battery: 15, storage: 10).isEmpty)
         XCTAssertTrue(policy.evaluate(snapshot(29), temperature: 90, battery: 15, storage: 10).isEmpty)
         XCTAssertEqual(policy.evaluate(snapshot(30), temperature: 90, battery: 15, storage: 10).count, 1)
         XCTAssertTrue(policy.evaluate(snapshot(60), temperature: 90, battery: 15, storage: 10).isEmpty)
         XCTAssertTrue(policy.evaluate(snapshot(100, 70), temperature: 90, battery: 15, storage: 10).isEmpty)
         XCTAssertTrue(policy.evaluate(snapshot(3700), temperature: 90, battery: 15, storage: 10).isEmpty)
+        XCTAssertTrue(policy.evaluate(snapshot(3715), temperature: 90, battery: 15, storage: 10).isEmpty)
         XCTAssertEqual(policy.evaluate(snapshot(3731), temperature: 90, battery: 15, storage: 10).count, 1)
     }
     func testNetworkTransitionsResetAnd64BitCounters() {

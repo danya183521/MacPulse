@@ -25,7 +25,7 @@ struct MacHealthOverviewCard: View {
                     Label(L10n.text("health.title"), systemImage: "gauge.with.dots.needle.67percent")
                         .font(.title2.weight(.semibold))
                     Spacer()
-                    Text("\(snapshot.overallScore) / 100")
+                    Text("\(snapshot.scoreText) / 100")
                         .font(.system(size: 30, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(snapshot.overallSeverity.tint)
@@ -61,7 +61,7 @@ struct MacHealthOverviewCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(L10n.format("health.accessibility.summary", snapshot.overallScore, snapshot.overallTitle))
+        .accessibilityLabel(snapshot.overallScore.map { L10n.format("health.accessibility.summary", $0, snapshot.overallTitle) } ?? snapshot.overallTitle)
         .accessibilityHint(L10n.text("health.openDetails"))
         .accessibilityIdentifier("mac-health-card")
     }
@@ -76,7 +76,7 @@ struct MacHealthDetailView: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 HealthHero(snapshot: snapshot)
                 if snapshot.activeIssues.isEmpty {
-                    ContentUnavailableView(L10n.text("health.noIssues"), systemImage: "checkmark.circle", description: Text(snapshot.summary))
+                    ContentUnavailableView(L10n.text(snapshot.overallScore == nil ? "Unavailable" : "health.noIssues"), systemImage: snapshot.overallScore == nil ? "questionmark.circle" : "checkmark.circle", description: Text(snapshot.summary))
                         .frame(minHeight: 150)
                 } else {
                     HealthIssuesSection(issues: snapshot.activeIssues)
@@ -109,11 +109,11 @@ private struct HealthHero: View {
                 Text(snapshot.baselineState.title).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text("\(snapshot.overallScore)")
+            Text("\(snapshot.scoreText)")
                 .font(.system(size: 58, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(snapshot.overallSeverity.tint)
-                .accessibilityLabel(L10n.format("health.accessibility.score", snapshot.overallScore))
+                .accessibilityLabel(snapshot.overallScore.map { L10n.format("health.accessibility.score", $0) } ?? snapshot.overallTitle)
         }
     }
 }
@@ -211,7 +211,7 @@ private struct HealthCategoryCard: View {
             HStack {
                 Label(snapshot.category.title, systemImage: snapshot.category.symbol).font(.headline)
                 Spacer()
-                Text("\(snapshot.score)").font(.title2.weight(.semibold)).monospacedDigit()
+                Text("\(snapshot.score.map(String.init) ?? "—")").font(.title2.weight(.semibold)).monospacedDigit()
             }
             Text(snapshot.status).font(.callout).foregroundStyle(snapshot.severity.tint)
             Label(snapshot.trend.title, systemImage: trendSymbol).font(.caption).foregroundStyle(.secondary)
@@ -241,7 +241,7 @@ private struct HealthExplanationSection: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("health.whyScore")).font(.title2.weight(.semibold))
             if snapshot.activeIssues.isEmpty {
-                Text(L10n.text("health.noDeductions")).foregroundStyle(.secondary)
+                Text(L10n.text(snapshot.overallScore == nil ? "Unavailable" : "health.noDeductions")).foregroundStyle(.secondary)
             } else {
                 ForEach(snapshot.activeIssues) { issue in
                     HStack {

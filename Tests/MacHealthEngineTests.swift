@@ -7,7 +7,7 @@ final class MacHealthEngineTests: XCTestCase {
     func testHealthyIdleMacHasHighScoreAndNoIssues() {
         let engine = MacHealthEngine(defaults: nil)
         let result = engine.evaluate(snapshot(0))
-        XCTAssertGreaterThanOrEqual(result.overallScore, 90)
+        XCTAssertGreaterThanOrEqual(result.overallScore!, 90)
         XCTAssertTrue(result.activeIssues.isEmpty)
     }
 
@@ -27,7 +27,7 @@ final class MacHealthEngineTests: XCTestCase {
         XCTAssertNotNil(issue)
         XCTAssertEqual(issue?.rootCause?.name, "DeveloperTool")
         XCTAssertEqual(issue?.rootCause?.confidence, .high)
-        XCTAssertLessThan(result.category(.compute).score, 90)
+        XCTAssertLessThan(result.category(.compute).score!, 90)
     }
 
     func testSustainedCPULoadGroupsSameNamedWorkers() {
@@ -47,7 +47,7 @@ final class MacHealthEngineTests: XCTestCase {
         let engine = MacHealthEngine(defaults: nil)
         let result = engine.evaluate(snapshot(0, memory: 95, pressure: 1, swap: 120_000_000))
         XCTAssertTrue(result.category(.memory).issues.isEmpty)
-        XCTAssertGreaterThanOrEqual(result.category(.memory).score, 90)
+        XCTAssertGreaterThanOrEqual(result.category(.memory).score!, 90)
     }
 
     func testCriticalPressureAndRapidSwapGrowthIsCritical() {
@@ -67,10 +67,10 @@ final class MacHealthEngineTests: XCTestCase {
     func testSustainedHighTemperatureCreatesThermalIssue() {
         let engine = MacHealthEngine(defaults: nil)
         _ = engine.evaluate(snapshot(0, cpuTemperature: 94))
-        _ = engine.evaluate(snapshot(50, cpuTemperature: 94))
+        for t in [15.0, 30, 45, 50] { _ = engine.evaluate(snapshot(t, cpuTemperature: 94)) }
         let result = engine.evaluate(snapshot(70, cpuTemperature: 94))
         XCTAssertFalse(result.category(.thermals).issues.isEmpty)
-        XCTAssertLessThan(result.category(.thermals).score, 90)
+        XCTAssertLessThan(result.category(.thermals).score!, 90)
     }
 
     func testTwoSecondBatteryDrainSpikeIsSuppressed() {
@@ -86,7 +86,7 @@ final class MacHealthEngineTests: XCTestCase {
         var result = MacHealthSnapshot.initial
         for second in stride(from: 160.0, through: 280, by: 15) { result = engine.evaluate(snapshot(second, cpu: 82, batteryPower: -16)) }
         XCTAssertNotNil(result.activeIssues.first { $0.id == "battery.drain" })
-        XCTAssertLessThan(result.category(.battery).score, 90)
+        XCTAssertLessThan(result.category(.battery).score!, 90)
     }
 
     func testLowDiskSpaceDegradesStorageImmediately() {
@@ -115,8 +115,8 @@ final class MacHealthEngineTests: XCTestCase {
         var recovered = loaded
         for second in stride(from: 105.0, through: 240, by: 15) { recovered = engine.evaluate(snapshot(second, cpu: 8)) }
         XCTAssertNil(recovered.activeIssues.first { $0.id == "compute.cpu" })
-        XCTAssertGreaterThan(recovered.overallScore, loaded.overallScore)
-        XCTAssertLessThanOrEqual(recovered.overallScore, 100)
+        XCTAssertGreaterThan(recovered.overallScore!, loaded.overallScore!)
+        XCTAssertLessThanOrEqual(recovered.overallScore!, 100)
     }
 
     func testRecoveryKeepsTheObservedRootCauseUntilIssueClears() {
@@ -156,8 +156,60 @@ final class MacHealthEngineTests: XCTestCase {
         let active = health(at: 0, issues: [issue])
         XCTAssertEqual(policy.evaluate(active).count, 1)
         XCTAssertTrue(policy.evaluate(health(at: 10, issues: [issue])).isEmpty)
-        XCTAssertTrue(policy.evaluate(health(at: 20, issues: [])).isEmpty)
-        XCTAssertEqual(policy.evaluate(health(at: 51, issues: [])).first?.id, "health.recovered.compute.cpu")
+        var restored = health(at: 20, issues: [])
+        restored.recoveredIDs = ["compute.cpu"]
+        XCTAssertEqual(policy.evaluate(restored).first?.id, "health.recovered.compute.cpu")
+        XCTAssertTrue(policy.evaluate(restored).isEmpty)
+    }
+
+    func testMissingAndPartialScores() {
+        let engine = MacHealthEngine(defaults: nil)
+        XCTAssertNil(MacHealthSnapshot.initial.overallScore)
+        let empty = engine.evaluate(Snapshot(date: start, values: ["pressure": .nan, "thermalState": .infinity, "cpu": -1]))
+        XCTAssertEqual(empty.overallSeverity, .unavailable)
+        XCTAssertTrue(empty.categories.allSatisfy { $0.score == nil })
+        let partial = engine.evaluate(Snapshot(date: start.addingTimeInterval(1), values: ["storageAvailable": 1e9]))
+        XCTAssertNil(partial.overallScore)
+        XCTAssertEqual(partial.category(.storage).severity, .critical)
+        XCTAssertTrue(engine.history.isEmpty)
+    }
+
+    func testRecoveryRequiresContinuousNormalEvidence() {
+        let engine = MacHealthEngine(defaults: nil)
+        var policy = HealthAlertPolicy()
+        func step(_ t: Double, _ free: Double) -> [AlertEvent] {
+            policy.evaluate(engine.evaluate(snapshot(t, storageAvailable: free * 1e9)))
+        }
+        XCTAssertEqual(step(0, 2).count, 1)
+        XCTAssertTrue(step(10, 100).isEmpty)
+        XCTAssertTrue(step(20, 55).isEmpty)
+        XCTAssertTrue(step(30, 100).isEmpty)
+        XCTAssertTrue(step(45, 100).isEmpty)
+        XCTAssertEqual(step(60, 100).first?.id, "health.recovered.storage.low")
+    }
+
+    func testMissingSensorAndClockGapCannotRecoverOrSustain() {
+        let engine = MacHealthEngine(defaults: nil)
+        var policy = HealthAlertPolicy()
+        for t in [0.0, 15, 30, 45, 60] { _ = policy.evaluate(engine.evaluate(snapshot(t, cpu: 96))) }
+        var missing = snapshot(65)
+        missing.values["cpu"] = nil
+        XCTAssertTrue(policy.evaluate(engine.evaluate(missing)).isEmpty)
+        for t in [70.0, 85, 100, 115] { XCTAssertTrue(policy.evaluate(engine.evaluate(snapshot(t))).isEmpty) }
+        for t in [200.0, 300, 290] { XCTAssertTrue(engine.evaluate(snapshot(t, cpu: 99)).activeIssues.isEmpty) }
+    }
+
+    func testCustomAndHealthShareCooldown() {
+        var custom = AlertPolicy()
+        var policy = HealthAlertPolicy()
+        let engine = MacHealthEngine(defaults: nil)
+        var ids: [String] = []
+        for t in stride(from: 0.0, through: 105, by: 15) {
+            let sample = snapshot(t, cpuTemperature: 94, storageAvailable: 8e9)
+            ids += custom.evaluate(sample, temperature: 90, battery: 15, storage: 15, healthSent: policy.sent).map(\.id)
+            ids += policy.evaluate(engine.evaluate(sample), customSent: custom.sent).map(\.id)
+        }
+        XCTAssertEqual(ids, ["health.storage.low", "temperature"])
     }
 
     private func snapshot(

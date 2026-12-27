@@ -79,7 +79,10 @@ enum Metric: String, CaseIterable, Codable, Identifiable {
     }
     func format(_ value: Double?, compact: Bool = false) -> String {
         guard let v = value, v.isFinite else { return "—" }
-        if unit == "bytes" { return ByteCountFormatter.string(fromByteCount: Int64(v), countStyle: .binary) }
+        if unit == "bytes" {
+            guard v >= 0, v < Double(Int64.max) else { return "—" }
+            return ByteCountFormatter.string(fromByteCount: Int64(v), countStyle: .binary)
+        }
         if unit == "B/s" {
             let divisor: Double = v >= 1_000_000_000 ? 1e9 : v >= 1_000_000 ? 1e6 : v >= 1_000 ? 1e3 : 1
             let suffix = divisor == 1e9 ? "G" : divisor == 1e6 ? "M" : divisor == 1e3 ? "K" : "B"
@@ -104,6 +107,35 @@ struct Snapshot: Codable {
     var sensors: [String: Double] = [:]
     var energyChannels: [String: Double] = [:]
     var volumes: [Volume] = []
+    static let maxGap: TimeInterval = 20
+
+    func follows(_ previous: Snapshot) -> Bool {
+        let wall = date.timeIntervalSince(previous.date)
+        guard wall > 0, wall <= Self.maxGap else { return false }
+        guard let now = values["uptime"], let old = previous.values["uptime"] else { return true }
+        return now > old && abs(now - old - wall) < 1
+    }
+
+    var validated: Snapshot {
+        var result = self
+        result.values = values.filter { key, value in
+            guard value.isFinite, abs(value) < Double(Int64.max) else { return false }
+            switch key {
+            case "pressure": return [1, 2, 4].contains(value)
+            case "thermalState": return [0, 1, 2, 3].contains(value)
+            case "externalPower", "charging", "fullyCharged": return value == 0 || value == 1
+            case "cpu", "gpu", "memory", "battery", "storage": return (0...100).contains(value)
+            case "cpuTemperature", "gpuTemperature", "batteryTemperature": return value > 0 && value < 150
+            case "storageTotal", "memoryTotal", "voltage": return value > 0
+            case "batteryPower", "amperage": return abs(value) < 1000
+            case "wifiSignal", "wifiNoise": return true
+            default: return value >= 0 && (!key.hasSuffix("Power") || value < 1000)
+            }
+        }
+        result.sensors = sensors.filter { $0.value > 0 && $0.value < 150 }
+        return result
+    }
+
     subscript(_ metric: Metric) -> Double? { values[metric.rawValue] }
     func reason(for metric: Metric) -> String {
         switch metric {
@@ -117,10 +149,10 @@ struct Snapshot: Codable {
         }
     }
     var thermalLabel: String {
-        switch Int(values["thermalState"] ?? -1) { case 0: L10n.text("status.nominal"); case 1: L10n.text("status.fair"); case 2: L10n.text("status.serious"); case 3: L10n.text("status.critical"); default: L10n.text("Unavailable") }
+        switch values["thermalState"] ?? -1 { case 0: L10n.text("status.nominal"); case 1: L10n.text("status.fair"); case 2: L10n.text("status.serious"); case 3: L10n.text("status.critical"); default: L10n.text("Unavailable") }
     }
     var pressureLabel: String {
-        switch Int(values["pressure"] ?? -1) { case 1: L10n.text("status.normal"); case 2: L10n.text("status.warning"); case 4: L10n.text("status.critical"); default: L10n.text("Unavailable") }
+        switch values["pressure"] ?? -1 { case 1: L10n.text("status.normal"); case 2: L10n.text("status.warning"); case 4: L10n.text("status.critical"); default: L10n.text("Unavailable") }
     }
     var batteryState: String {
         guard let external = values["externalPower"] else { return L10n.text("Unavailable") }

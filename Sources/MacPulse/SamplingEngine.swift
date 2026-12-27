@@ -106,7 +106,7 @@ final class SensorWorker: @unchecked Sendable {
         var result: [String] = []
         for metric in items {
             let text = metric == .health
-                ? "HLTH \(healthSnapshot.overallScore)"
+                ? "HLTH \(healthSnapshot.scoreText)"
                 : [metric.menuPrefix, metric.format(snapshot[metric], compact: true)].filter { !$0.isEmpty }.joined(separator: " ")
             let candidate = (result + [text]).joined(separator: "  ")
             let width = (candidate as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)]).width
