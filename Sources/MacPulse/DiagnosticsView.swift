@@ -120,8 +120,8 @@ struct DiagnosticsView: View {
 private extension DiagnosticEpisode {
     var tint: Color {
         switch state {
-        case .active: .orange
-        case .recovered: .green
+        case .active: HealthSeverity.elevated.tint
+        case .recovered: HealthSeverity.excellent.tint
         case .interrupted: .secondary
         }
     }
@@ -129,6 +129,14 @@ private extension DiagnosticEpisode {
 
 private struct EpisodeCard: View {
     let event: DiagnosticEpisode
+
+    private var stateSymbol: String {
+        switch event.state {
+        case .active: "waveform"
+        case .recovered: "checkmark.circle"
+        case .interrupted: "pause.circle"
+        }
+    }
 
     private var explanation: String {
         if event.kind == .heat, let load = event.peakLoad, load >= 80 { return "busyHeat" }
@@ -141,7 +149,8 @@ private struct EpisodeCard: View {
             HStack {
                 Label(event.kind.title, systemImage: event.kind.symbol).font(.headline)
                 Spacer()
-                Text(diagnosticText(event.state.rawValue)).foregroundStyle(event.tint)
+                Label(diagnosticText(event.state.rawValue), systemImage: stateSymbol)
+                    .font(.subheadline.weight(.medium)).foregroundStyle(event.tint)
             }
             HStack {
                 Text(event.start, format: .dateTime.day().month().hour().minute().second())
@@ -150,7 +159,7 @@ private struct EpisodeCard: View {
                 Spacer()
                 Text(Duration.seconds(event.duration), format: .time(pattern: .hourMinuteSecond))
             }.font(.caption).foregroundStyle(.secondary).monospacedDigit()
-            HStack(alignment: .top, spacing: 18) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 12)], alignment: .leading, spacing: 12) {
                 if let before = event.before { metric("before", before) }
                 metric("start", event.initial)
                 metric(event.kind == .storage ? "minimum" : "peak", event.peak)
@@ -185,7 +194,10 @@ private struct EpisodeCard: View {
     private func metric(_ key: String, _ value: Double) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(diagnosticText(key)).font(.caption).foregroundStyle(.secondary)
-            Text(event.temperatureBased ? Metric.cpuTemperature.format(value) : event.kind.reading(value)).font(.headline).monospacedDigit()
+            Text(event.temperatureBased ? Metric.cpuTemperature.format(value) : event.kind.reading(value))
+                .font(.title3.weight(.medium)).monospacedDigit()
+                .foregroundStyle(key == "peak" || key == "minimum" ? event.tint : Color.primary)
         }.frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
