@@ -10,7 +10,7 @@ subprocess.run(["swiftc", "-frontend", "-parse", *root.glob("Sources/*/*.swift")
                 *root.glob("Tests/*.swift")], check=True)
 
 # Keep the real policies, record types and analytics. Strip Apple UI bindings.
-parts = [(core / name).read_text() for name in ("Localization.swift", "Metrics.swift",
+parts = [(core / name).read_text() for name in ("Localization.swift", "Metrics.swift", "Diagnostics.swift",
                                                 "BatteryAnalytics.swift", "ANEAnalytics.swift")]
 parts.append((core / "ProcessMonitoring.swift").read_text().split("final class ProcessSampler")[0])
 parts.append((root / "Sources/MacPulse/AlertEngine.swift").read_text().split("@MainActor final")[0])

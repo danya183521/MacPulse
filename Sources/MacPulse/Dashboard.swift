@@ -3,15 +3,15 @@ import Charts
 
 // Разделы описывают навигацию, не обращаясь к системным API.
 enum SectionPage: String, CaseIterable, Identifiable {
-    case overview = "Overview", health = "Mac Health", cpu = "CPU", gpu = "GPU", memory = "Memory", thermals = "Thermals", battery = "Battery", power = "Power", neuralEngine = "Neural Engine", network = "Network", storage = "Storage", system = "System", processes = "Processes"
+    case overview = "Overview", health = "Mac Health", diagnostics = "Diagnostics", cpu = "CPU", gpu = "GPU", memory = "Memory", thermals = "Thermals", battery = "Battery", power = "Power", neuralEngine = "Neural Engine", network = "Network", storage = "Storage", system = "System", processes = "Processes"
     var id: String { rawValue }
     var displayName: String { L10n.text("page.\(rawValue)") }
     var symbol: String { switch self {
-        case .overview: "square.grid.2x2"; case .health: "gauge.with.dots.needle.67percent"; case .cpu: "cpu"; case .gpu: "square.3.layers.3d"; case .memory: "memorychip"; case .thermals: "thermometer.medium"; case .battery: "battery.75percent"; case .power: "bolt"; case .neuralEngine: "brain.head.profile"; case .network: "network"; case .storage: "internaldrive"; case .system: "laptopcomputer"; case .processes: "list.bullet.rectangle"
+        case .overview: "square.grid.2x2"; case .diagnostics: "clock.arrow.circlepath"; case .health: "gauge.with.dots.needle.67percent"; case .cpu: "cpu"; case .gpu: "square.3.layers.3d"; case .memory: "memorychip"; case .thermals: "thermometer.medium"; case .battery: "battery.75percent"; case .power: "bolt"; case .neuralEngine: "brain.head.profile"; case .network: "network"; case .storage: "internaldrive"; case .system: "laptopcomputer"; case .processes: "list.bullet.rectangle"
     } }
     var metrics: [Metric] { switch self {
         case .overview: [.cpu,.memory,.cpuTemperature,.battery,.download,.upload,.cpuPower,.anePower,.storage]
-        case .health: []
+        case .health, .diagnostics: []
         case .cpu: [.cpu,.cpuTemperature,.cpuPower]
         case .gpu: [.gpu,.gpuTemperature,.gpuPower,.gpuMemory]
         case .memory: [.memory,.memoryUsed,.memoryAvailable,.memoryTotal,.wired,.compressed,.cached,.swap,.swapTotal]
@@ -26,7 +26,7 @@ enum SectionPage: String, CaseIterable, Identifiable {
     } }
     var charts: [Metric] { switch self {
         case .overview: [.cpu,.memory]
-        case .health: []
+        case .health, .diagnostics: []
         case .cpu: [.cpu,.cpuTemperature,.cpuPower]
         case .gpu: [.gpu,.gpuPower]
         case .memory: [.memory,.swap]
@@ -41,6 +41,7 @@ enum SectionPage: String, CaseIterable, Identifiable {
     } }
     var subtitle: String { switch self {
         case .overview: L10n.text("subtitle.overview")
+        case .diagnostics: L10n.text("diagnostics.subtitle")
         case .health: L10n.text("health.subtitle")
         case .cpu: L10n.text("subtitle.cpu")
         case .gpu: L10n.text("subtitle.gpu")
@@ -145,6 +146,8 @@ struct DashboardView: View {
                 BatteryView(engine: engine, processMonitor: processMonitor, preferences: preferences)
             } else if page == .neuralEngine {
                 NeuralEngineView(engine: engine)
+            } else if page == .diagnostics {
+                DiagnosticsView(journal: engine.journal)
             } else if page == .health {
                 MacHealthDetailView(snapshot: engine.healthSnapshot, history: engine.healthHistory)
             } else {
@@ -224,7 +227,7 @@ struct DashboardView: View {
             Text(batteryAgeText + " " + L10n.text("Health is full charge capacity / design capacity; it can differ from the rounded macOS battery-health estimate. Electrical values describe the battery, not charger input or total system power.")).font(.callout).foregroundStyle(.secondary)
         case .system:
             GroupBox(L10n.text("This Mac")) { VStack { valueRow("Model", s.info["model"] ?? "—"); valueRow("Chip", s.info["chip"] ?? "—"); valueRow("macOS", s.info["os"] ?? "—"); valueRow("Hostname", s.info["hostname"] ?? "—"); valueRow("Uptime", uptime(s.values["uptime"])); valueRow("Physical memory", Metric.memoryTotal.format(s[.memoryTotal])); valueRow("Sampling cost", L10n.format("%.1f ms / sample", engine.samplingMilliseconds)); valueRow("Widget sharing", engine.widgetStatus) }.padding(8) }
-            GroupBox(L10n.text("Local by design")) { Text(L10n.text("No accounts, backend, telemetry or analytics. History stays in memory and is cleared on quit. Only a small timestamped summary is shared with the widget on this Mac.")).frame(maxWidth: .infinity, alignment: .leading).padding(12) }
+            GroupBox(L10n.text("Local by design")) { Text(L10n.text("diagnostics.privacy")).frame(maxWidth: .infinity, alignment: .leading).padding(12) }
         default: EmptyView()
         }
     }

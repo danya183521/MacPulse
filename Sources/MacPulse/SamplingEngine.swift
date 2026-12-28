@@ -46,6 +46,7 @@ final class SensorWorker: @unchecked Sendable {
     let batteryIntelligence = BatteryIntelligence()
     let aneIntelligence = ANEIntelligence()
     let alerts = AlertEngine()
+    let journal: DiagnosticJournal
     private let healthEngine: MacHealthEngine
     private weak var processMonitor: ProcessMonitor?
     private let worker = SensorWorker()
@@ -60,7 +61,8 @@ final class SensorWorker: @unchecked Sendable {
     private var lastWidgetWrite = Date.distantPast
     private var lastWidgetReload = Date.distantPast
     private let preferences: Preferences
-    init(preferences: Preferences, processMonitor: ProcessMonitor? = nil, healthDefaults: UserDefaults? = .standard) {
+    init(preferences: Preferences, processMonitor: ProcessMonitor? = nil, healthDefaults: UserDefaults? = .standard, diagnosticURL: URL? = nil) {
+        journal = DiagnosticJournal(url: diagnosticURL)
         self.preferences = preferences
         self.processMonitor = processMonitor
         self.healthEngine = MacHealthEngine(defaults: healthDefaults)
@@ -77,6 +79,7 @@ final class SensorWorker: @unchecked Sendable {
         observers.removeAll()
     }
     private func clearObservations() {
+        journal.interrupt()
         lastSample = nil
         snapshot = Snapshot()
         history = HistoryStore()
@@ -147,6 +150,7 @@ final class SensorWorker: @unchecked Sendable {
         history.append(enriched)
         healthSnapshot = healthEngine.evaluate(enriched, processes: processMonitor?.freshRecords(at: value.date) ?? [])
         healthHistory = healthEngine.history
+        journal.record(enriched, health: healthSnapshot)
         alerts.evaluate(enriched, health: healthSnapshot, preferences: preferences)
         if enriched.date.timeIntervalSince(lastWidgetWrite) >= 60 {
             let widget = WidgetSnapshot(date: enriched.date, cpu: enriched[.cpu], memory: enriched[.memory], battery: enriched[.battery], temperature: enriched[.cpuTemperature])

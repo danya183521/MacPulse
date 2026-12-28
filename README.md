@@ -17,6 +17,7 @@ MacPulse is built with Swift, SwiftUI, AppKit, Charts, WidgetKit, IOKit, Mach AP
 - Storage: capacity, used/free space, volumes, and disk activity.
 - Processes: read-only CPU, memory, disk, wakeup, and MacPulse Energy Score data with search, sorting, and filters.
 - Mac Health Engine: explainable local health conditions for compute, memory, thermals, battery, and storage with duration, hysteresis, baseline, recovery, and recommendations.
+- [Diagnostics](Docs/Diagnostics.md): a local timeline of resource changes with measured peaks, recovery, possible explanations and next steps.
 - Menu Bar monitoring: user-selectable metrics, saved order, compact formatting, and an overflow indicator when the Menu Bar is full.
 
 ## Local-only and privacy
@@ -71,7 +72,7 @@ Native sensors and system APIs
        └── optional WidgetKit snapshot
 ```
 
-The UI does not read sensors directly. Sampling is centralized, history is bounded in memory, unavailable readings stay unavailable, and a single read-only process timer runs every five seconds in the background for Health. The Processes screen temporarily uses its selected interval. Both samplers pause during system sleep.
+The UI does not read sensors directly. Sampling is centralized, live chart history is bounded in memory, diagnostics keeps up to 200 local summaries for 30 days, unavailable readings stay unavailable, and a single read-only process timer runs every five seconds in the background for Health. The Processes screen temporarily uses its selected interval. Both samplers pause during system sleep.
 
 ## Known limitations
 

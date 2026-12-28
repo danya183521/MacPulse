@@ -2075,16 +2075,49 @@
         }
       }
     },
-    "No accounts, backend, telemetry or analytics. History stays in memory and is cleared on quit. Only a small timestamped summary is shared with the widget on this Mac.": {
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Нет учётных записей, сервера, телеметрии или аналитики. История хранится в памяти и очищается при выходе. С виджетом на этом Mac передаётся только небольшой снимок с отметкой времени."
-          }
-        }
-      }
-    },
+    "page.Diagnostics": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Diagnostics"}},"ru":{"stringUnit":{"state":"translated","value":"Диагностика"}}}},
+    "diagnostics.subtitle": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"What changed on your Mac? Explore confirmed episodes and the readings behind them."}},"ru":{"stringUnit":{"state":"translated","value":"Что изменилось на Mac? Здесь собраны подтверждённые события и показания датчиков."}}}},
+    "diagnostics.privacy": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Raw charts stay in memory. Up to 200 episode summaries are kept locally for 30 days. No process names, paths or command lines are saved. Clearing removes all episodes. A signed widget can share a separate snapshot on this Mac."}},"ru":{"stringUnit":{"state":"translated","value":"Данные графиков хранятся в памяти. На этом Mac сохраняются до 200 сводок за 30 дней без имён процессов, путей и команд. Очистка удаляет все события. Подписанный виджет может получать отдельный снимок на этом Mac."}}}},
+    "diagnostics.clear": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Clear history"}},"ru":{"stringUnit":{"state":"translated","value":"Очистить историю"}}}},
+    "diagnostics.confirm": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Delete all diagnostic episodes for every period? This cannot be undone."}},"ru":{"stringUnit":{"state":"translated","value":"Удалить все события диагностики за все периоды? Отменить действие нельзя."}}}},
+    "diagnostics.cancel": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Cancel"}},"ru":{"stringUnit":{"state":"translated","value":"Отмена"}}}},
+    "diagnostics.error": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Local history could not be read or saved. Recent episodes may only be in memory."}},"ru":{"stringUnit":{"state":"translated","value":"Не удалось прочитать или сохранить историю. Новые события могут остаться только в памяти."}}}},
+    "diagnostics.range": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Time range"}},"ru":{"stringUnit":{"state":"translated","value":"Период"}}}},
+    "diagnostics.days.1": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"24 hours"}},"ru":{"stringUnit":{"state":"translated","value":"24 часа"}}}},
+    "diagnostics.days.7": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"7 days"}},"ru":{"stringUnit":{"state":"translated","value":"7 дней"}}}},
+    "diagnostics.days.30": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"30 days"}},"ru":{"stringUnit":{"state":"translated","value":"30 дней"}}}},
+    "diagnostics.empty": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"No episodes in this period"}},"ru":{"stringUnit":{"state":"translated","value":"За этот период событий нет"}}}},
+    "diagnostics.empty.detail": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"MacPulse watches for sustained changes while it runs. Ordinary CPU or GPU work alone does not create an episode."}},"ru":{"stringUnit":{"state":"translated","value":"MacPulse отмечает устойчивые изменения во время работы. Обычная нагрузка на CPU или GPU сама по себе не создаёт событие."}}}},
+    "diagnostics.chart": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Lines show observation periods. Dots mark the first extreme reading. Overlap shows timing, not causation."}},"ru":{"stringUnit":{"state":"translated","value":"Линии показывают время наблюдения, точки — первое крайнее значение. Совпадение по времени не доказывает причинную связь."}}}},
+    "diagnostics.memory": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Memory pressure"}},"ru":{"stringUnit":{"state":"translated","value":"Давление на память"}}}},
+    "diagnostics.heat": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"System heat"}},"ru":{"stringUnit":{"state":"translated","value":"Нагрев системы"}}}},
+    "diagnostics.batteryHeat": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Battery temperature"}},"ru":{"stringUnit":{"state":"translated","value":"Нагрев батареи"}}}},
+    "diagnostics.drain": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unexpected discharge"}},"ru":{"stringUnit":{"state":"translated","value":"Необычный разряд"}}}},
+    "diagnostics.storage": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Free space"}},"ru":{"stringUnit":{"state":"translated","value":"Свободное место"}}}},
+    "diagnostics.active": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Active"}},"ru":{"stringUnit":{"state":"translated","value":"Продолжается"}}}},
+    "diagnostics.recovered": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Recovered"}},"ru":{"stringUnit":{"state":"translated","value":"Восстановилось"}}}},
+    "diagnostics.interrupted": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Observation ended"}},"ru":{"stringUnit":{"state":"translated","value":"Наблюдение прервано"}}}},
+    "diagnostics.before": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Prior reading"}},"ru":{"stringUnit":{"state":"translated","value":"До события"}}}},
+    "diagnostics.start": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"At start"}},"ru":{"stringUnit":{"state":"translated","value":"В начале"}}}},
+    "diagnostics.peak": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Peak"}},"ru":{"stringUnit":{"state":"translated","value":"Пик"}}}},
+    "diagnostics.minimum": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Lowest"}},"ru":{"stringUnit":{"state":"translated","value":"Минимум"}}}},
+    "diagnostics.last": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Last reading"}},"ru":{"stringUnit":{"state":"translated","value":"В конце"}}}},
+    "diagnostics.extreme": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Extreme reading"}},"ru":{"stringUnit":{"state":"translated","value":"Крайнее значение"}}}},
+    "diagnostics.temp": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Max CPU/GPU"}},"ru":{"stringUnit":{"state":"translated","value":"Макс. CPU/GPU"}}}},
+    "diagnostics.charge": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Charge Δ (pp)"}},"ru":{"stringUnit":{"state":"translated","value":"Заряд Δ (п. п.)"}}}},
+    "diagnostics.confidence": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Confidence in explanation:"}},"ru":{"stringUnit":{"state":"translated","value":"Уверенность в объяснении:"}}}},
+    "diagnostics.why.busyHeat": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"High processor demand coincided with heat and may have contributed."}},"ru":{"stringUnit":{"state":"translated","value":"Высокая нагрузка совпала с нагревом и могла его усилить."}}}},
+    "diagnostics.why.heat": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"macOS or a temperature sensor indicated heat. The source could not be isolated."}},"ru":{"stringUnit":{"state":"translated","value":"macOS или датчик показали нагрев. Определить источник не удалось."}}}},
+    "diagnostics.why.memory": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"macOS reported memory pressure. These readings cannot identify one responsible app."}},"ru":{"stringUnit":{"state":"translated","value":"macOS сообщила о нехватке памяти. Эти данные не позволяют назвать конкретное приложение."}}}},
+    "diagnostics.why.swap": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Swap use increased during pressure. The active workload may have needed more physical memory."}},"ru":{"stringUnit":{"state":"translated","value":"При давлении на память объём swap вырос. Задачам могло не хватать физической памяти."}}}},
+    "diagnostics.why.storage": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Free space fell quickly or crossed the working reserve. Shared APFS space may change without a visible download."}},"ru":{"stringUnit":{"state":"translated","value":"Свободное место быстро сократилось или стало меньше рабочего резерва. Общее пространство APFS может изменяться и без видимой загрузки файлов."}}}},
+    "diagnostics.why.batteryHeat": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"The battery warmed up. Charging and workload can both contribute."}},"ru":{"stringUnit":{"state":"translated","value":"Батарея нагрелась. На температуру могут влиять зарядка и вычислительная нагрузка."}}}},
+    "diagnostics.why.drain": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Power draw exceeded the learned discharge range under light compute load. Background activity or peripherals may contribute."}},"ru":{"stringUnit":{"state":"translated","value":"При небольшой вычислительной нагрузке расход превысил привычный диапазон разряда. Возможные факторы — фоновая работа и периферия."}}}},
+    "diagnostics.action.memory": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"If pressure continues, review the largest memory users in Processes and postpone optional work."}},"ru":{"stringUnit":{"state":"translated","value":"Если давление сохраняется, проверьте потребителей памяти в разделе «Процессы» и отложите необязательные задачи."}}}},
+    "diagnostics.action.heat": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"If still hot, check ventilation and pause demanding work until the Mac cools."}},"ru":{"stringUnit":{"state":"translated","value":"Если нагрев сохраняется, проверьте вентиляцию и приостановите тяжёлые задачи до охлаждения."}}}},
+    "diagnostics.action.batteryHeat": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Check whether charging coincides with heat. Move the Mac away from heat sources."}},"ru":{"stringUnit":{"state":"translated","value":"Проверьте, совпадает ли нагрев с зарядкой. Уберите Mac от источников тепла."}}}},
+    "diagnostics.action.storage": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Review Storage in System Settings and check recent downloads and large exports."}},"ru":{"stringUnit":{"state":"translated","value":"Откройте «Хранилище» в Системных настройках и проверьте недавние загрузки и крупные экспорты."}}}},
+    "diagnostics.action.drain": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Compare the Battery view with connected accessories and current background tasks."}},"ru":{"stringUnit":{"state":"translated","value":"Сопоставьте расход в разделе «Батарея» с подключёнными устройствами и фоновыми задачами."}}}},
     "Show Quick Panel": {
       "localizations": {
         "ru": {
