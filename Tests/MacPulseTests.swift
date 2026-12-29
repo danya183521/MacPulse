@@ -69,6 +69,31 @@ final class MacPulseTests: XCTestCase {
         let wrapped = counters.updateInterface("en0", received: NSNumber(value: UInt64(UInt32.max)+11), sent: 200, timestamp: 201)
         XCTAssertEqual(wrapped["download"], 20); XCTAssertEqual(wrapped["upload"], 100)
     }
+    @MainActor func testNativeOverviewAndQuickPanel() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: url.lastPathComponent))
+        let preferences = Preferences(defaults: defaults)
+        let monitor = ProcessMonitor()
+        let engine = SamplingEngine(preferences: preferences, processMonitor: monitor, healthDefaults: nil, diagnosticURL: url)
+        defer {
+            engine.shutdown()
+            defaults.removePersistentDomain(forName: url.lastPathComponent)
+        }
+        XCTAssertTrue(PulseMark.image.isTemplate)
+        XCTAssertEqual(PulseMark.image.size, CGSize(width: 18, height: 18))
+        let overview = DashboardView(engine: engine, preferences: preferences, processMonitor: monitor,
+                                     selection: .constant(.overview))
+        let panel = MenuPanel(engine: engine, preferences: preferences, dashboard: {}, health: {}, settings: {})
+        for scheme in [ColorScheme.light, .dark] {
+            let host = NSHostingView(rootView: overview.environment(\.colorScheme, scheme))
+            host.frame = CGRect(x: 0, y: 0, width: 860, height: 620)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(host.fittingSize.height, 0)
+            let popover = NSHostingView(rootView: panel.environment(\.colorScheme, scheme))
+            XCTAssertEqual(popover.fittingSize.width, 360, accuracy: 1)
+        }
+    }
+
     @MainActor func testNativeDiagnosticsDashboard() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = url.lastPathComponent

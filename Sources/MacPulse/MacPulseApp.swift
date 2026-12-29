@@ -58,36 +58,46 @@ struct MenuPanel: View {
     var health: () -> Void
     var settings: () -> Void
     private var metrics: [Metric] {
-        var result = preferences.menu
+        var result = preferences.menu.filter { $0 != .health }
         for metric in [Metric.cpu,.cpuTemperature,.memory,.battery,.systemPower,.gpu,.download,.upload,.storage] where !result.contains(metric) { result.append(metric) }
         return result
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack { Label("MacPulse", systemImage: "waveform.path.ecg").font(.headline); Spacer(); Text(engine.snapshot.info["chip"] ?? L10n.text("Connecting…")).font(.caption).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { PulseWordmark().font(.headline); Spacer(); Text(engine.snapshot.info["chip"] ?? L10n.text("Connecting…")).font(.caption).foregroundStyle(.secondary) }
             Button(action: health) {
                 HStack(spacing: 12) {
-                    Image(systemName: "gauge.with.dots.needle.67percent").font(.title2)
+                    HealthDial(snapshot: engine.healthSnapshot, diameter: 52)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("health.title")).font(.headline)
                         Text(engine.healthSnapshot.overallTitle).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text("\(engine.healthSnapshot.scoreText)").font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
                 }
                 .padding(12)
                 .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
             }
             .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .help(engine.healthSnapshot.summary)
             .accessibilityIdentifier("panel-health")
-                ScrollView {
+            ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible()),GridItem(.flexible())], spacing: 12) {
-                ForEach(metrics) { metric in
-                    let value = metric == .health ? "\(engine.healthSnapshot.scoreText)" : metric.format(engine.snapshot[metric])
-                    VStack(alignment: .leading, spacing: 5) { Label(metric.title, systemImage: metric.symbol).font(.caption).foregroundStyle(.secondary); Text(value).font(.system(size: 20, weight: .medium, design: .rounded)).monospacedDigit() }.frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 9)).help(metric == .health ? engine.healthSnapshot.summary : (engine.snapshot[metric] == nil ? engine.snapshot.reason(for: metric) : metric.source))
+                    ForEach(metrics) { metric in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(metric.title, systemImage: metric.symbol).font(.caption).foregroundStyle(.secondary)
+                            Text(metric.format(engine.snapshot[metric]))
+                                .font(.system(size: 20, weight: .medium, design: .rounded))
+                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                            Divider()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                        .help(engine.snapshot[metric] == nil ? engine.snapshot.reason(for: metric) : metric.source)
+                    }
                 }
-            }
-            }.frame(height: min(380, CGFloat((metrics.count + 1) / 2) * 76))
+            }.frame(height: min(380, CGFloat((metrics.count + 1) / 2) * 66))
             HStack { Text(L10n.format("Thermals %@", engine.snapshot.thermalLabel.lowercased())); Spacer(); Text(engine.snapshot.date, style: .time) }.font(.caption).foregroundStyle(.secondary)
             Divider()
             HStack {

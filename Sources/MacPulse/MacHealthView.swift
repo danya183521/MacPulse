@@ -14,6 +14,34 @@ extension HealthSeverity {
     }
 }
 
+struct HealthDial: View {
+    let snapshot: MacHealthSnapshot
+    var diameter: CGFloat = 96
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(.quaternary, lineWidth: diameter * 0.075)
+            if let score = snapshot.overallScore {
+                Circle().trim(from: 0, to: CGFloat(score) / 100)
+                    .stroke(snapshot.overallSeverity.tint, style: StrokeStyle(lineWidth: diameter * 0.075, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            VStack(spacing: 0) {
+                Text(snapshot.scoreText)
+                    .font(.system(size: diameter * 0.32, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                if diameter >= 90, snapshot.overallScore != nil {
+                    Text(verbatim: "/ 100").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .padding(diameter * 0.04)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(snapshot.overallScore.map { L10n.format("health.accessibility.score", $0) } ?? snapshot.overallTitle)
+    }
+}
+
 struct MacHealthOverviewCard: View {
     let snapshot: MacHealthSnapshot
     let action: () -> Void
@@ -21,23 +49,20 @@ struct MacHealthOverviewCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .firstTextBaseline) {
-                    Label(L10n.text("health.title"), systemImage: "gauge.with.dots.needle.67percent")
-                        .font(.title2.weight(.semibold))
-                    Spacer()
-                    Text("\(snapshot.scoreText) / 100")
-                        .font(.system(size: 30, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(snapshot.overallSeverity.tint)
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(snapshot.overallTitle).font(.headline)
-                    Text(snapshot.summary).font(.callout).foregroundStyle(.secondary)
-                    if let root = snapshot.primaryRootCause {
-                        Text(L10n.format("health.primaryCause.inline", root.name)).font(.callout.weight(.medium))
+                HStack(spacing: 20) {
+                    HealthDial(snapshot: snapshot)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(L10n.text("health.title")).font(.subheadline).foregroundStyle(.secondary)
+                        Text(snapshot.overallTitle).font(.title2.weight(.semibold))
+                        Text(snapshot.summary).font(.callout).foregroundStyle(.secondary)
+                        if let root = snapshot.primaryRootCause {
+                            Text(L10n.format("health.primaryCause.inline", root.name)).font(.callout.weight(.medium))
+                        }
                     }
+                    Spacer(minLength: 0)
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 10)], alignment: .leading, spacing: 8) {
+                Divider()
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 10)], alignment: .leading, spacing: 8) {
                     ForEach(snapshot.categories) { category in
                         HStack(spacing: 6) {
                             Image(systemName: category.category.symbol).foregroundStyle(category.severity.tint)
@@ -56,7 +81,7 @@ struct MacHealthOverviewCard: View {
             }
             .padding(20)
             .background(.background, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(snapshot.overallSeverity.tint.opacity(0.28), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.08), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -109,11 +134,7 @@ private struct HealthHero: View {
                 Text(snapshot.baselineState.title).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text("\(snapshot.scoreText)")
-                .font(.system(size: 58, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(snapshot.overallSeverity.tint)
-                .accessibilityLabel(snapshot.overallScore.map { L10n.format("health.accessibility.score", $0) } ?? snapshot.overallTitle)
+            HealthDial(snapshot: snapshot, diameter: 112)
         }
     }
 }

@@ -61,9 +61,9 @@ struct MetricCard: View {
     let metric: Metric
     let snapshot: Snapshot
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 7) {
             Label(metric.title, systemImage: metric.symbol).font(.subheadline).foregroundStyle(.secondary)
-            Text(metric.format(snapshot[metric])).font(.system(size: 27, weight: .medium, design: .rounded)).monospacedDigit().contentTransition(.numericText())
+            Text(metric.format(snapshot[metric])).font(.system(size: 25, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.72)
             if snapshot[metric] == nil { Text("Unavailable").font(.caption).foregroundStyle(.secondary) }
             else if metric == .memory { Text(L10n.format("Pressure: %@", snapshot.pressureLabel)).font(.caption).foregroundStyle(.secondary) }
             else if metric == .battery { Text(snapshot.batteryState).font(.caption).foregroundStyle(.secondary) }
@@ -71,7 +71,7 @@ struct MetricCard: View {
             else if metric == .cpuTemperature || metric == .gpuTemperature { Text("Reported sensor average").font(.caption).foregroundStyle(.secondary) }
             else { Text(metric == .batteryPower ? L10n.text("Battery controller reading") : metric == .systemPower || metric == .packagePower ? L10n.text("Experimental SMC reading") : metric.unit == "W" ? L10n.text("Interval average") : L10n.text("Live reading")).font(.caption).foregroundStyle(.secondary) }
         }
-        .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading).padding(18)
+        .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading).padding(14)
         .background(.background, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(0.06)))
         .help(snapshot[metric] == nil ? snapshot.reason(for: metric) : metric.source)
@@ -84,17 +84,30 @@ struct MetricChart: View {
     let points: [HistoryPoint]
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack { Text(metric.title).font(.headline); Spacer(); Text(metric.unit).foregroundStyle(.secondary).font(.caption) }
+            HStack { Text(metric.title).font(.headline); Spacer(); Text(metric.format(points.last?.values[metric.rawValue])).font(.headline).monospacedDigit() }
             if points.contains(where: { $0.values[metric.rawValue] != nil }) {
                 Chart {
                     ForEach(series) { point in
                             LineMark(x: .value(L10n.text("Time"), point.date), y: .value(metric.title, point.value), series: .value("segment", point.segment))
-                            .foregroundStyle(Color.accentColor).lineStyle(StrokeStyle(lineWidth: 1.6))
+                            .foregroundStyle(Color.accentColor).lineStyle(StrokeStyle(lineWidth: 2, lineJoin: .round))
+                    }
+                    if let last = points.last, let value = last.values[metric.rawValue] {
+                        PointMark(x: .value(L10n.text("Time"), last.date), y: .value(metric.title, value))
+                            .foregroundStyle(Color.accentColor).symbolSize(28)
                     }
                 }
                 .chartYScale(domain: chartDomain)
                 .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisValueLabel(format: .dateTime.hour().minute()); AxisGridLine() } }
-                .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { tick in
+                        AxisGridLine()
+                        AxisValueLabel {
+                            if let number = tick.as(Double.self) {
+                                Text(metric.format(number)).monospacedDigit()
+                            }
+                        }
+                    }
+                }
                 .frame(height: 130)
                 .accessibilityLabel(L10n.format("%@ history, %d samples", metric.title, points.count))
             } else {
@@ -128,12 +141,20 @@ struct DashboardView: View {
     var body: some View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
-                Label("MacPulse", systemImage: "waveform.path.ecg").font(.title3.weight(.semibold)).padding(20)
-                List(SectionPage.allCases, selection: $selection) { page in
-                    Label(page.displayName, systemImage: page.symbol).tag(page).padding(.vertical, 4).accessibilityIdentifier("nav-\(page.rawValue)")
+                PulseWordmark().font(.title3.weight(.semibold)).padding(20)
+                List(selection: $selection) {
+                    Section {
+                        navigationRows([.overview, .health, .diagnostics])
+                    }
+                    Section(L10n.text("nav.resources")) {
+                        navigationRows([.cpu, .gpu, .memory, .thermals, .battery, .power, .neuralEngine, .network, .storage])
+                    }
+                    Section(L10n.text("page.System")) {
+                        navigationRows([.system, .processes])
+                    }
                 }.listStyle(.sidebar)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(engine.snapshot.info["chip"] ?? "Connecting…").font(.caption.weight(.semibold))
+                    Text(engine.snapshot.info["chip"] ?? L10n.text("Connecting…")).font(.caption.weight(.semibold))
                     Label(engine.paused ? L10n.text("Paused during sleep") : L10n.format("Live · every %ds", Int(preferences.interval)), systemImage: "circle.fill").font(.caption2).foregroundStyle(.secondary)
                 }.padding(20)
             }.navigationSplitViewColumnWidth(min: 175, ideal: 195, max: 225)
@@ -182,6 +203,14 @@ struct DashboardView: View {
         .frame(minWidth: 860, minHeight: 620)
         .preferredColorScheme(preferences.colorScheme)
     }
+    private func navigationRows(_ pages: [SectionPage]) -> some View {
+        ForEach(pages) { page in
+            Label(page.displayName, systemImage: page.symbol)
+                .tag(page).padding(.vertical, 2)
+                .accessibilityIdentifier("nav-\(page.rawValue)")
+        }
+    }
+
     private var chartPoints: [HistoryPoint] {
         let filtered = engine.history.points.filter { $0.date > engine.snapshot.date.addingTimeInterval(Double(-historyMinutes*60)) }
         return filtered
@@ -191,8 +220,8 @@ struct DashboardView: View {
             Label(L10n.format("Thermals: %@", engine.snapshot.thermalLabel), systemImage: "thermometer.medium")
             Label(L10n.format("Memory: %@", engine.snapshot.pressureLabel), systemImage: "memorychip")
             Spacer()
-            Text(L10n.text(engine.snapshot.info["interface"] ?? "Connecting…"))
-        }.font(.callout).foregroundStyle(.secondary).padding(16).background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+            Text(L10n.text(engine.snapshot.info["interface"] ?? L10n.text("Connecting…")))
+        }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 4)
     }
     @ViewBuilder private func details(_ page: SectionPage) -> some View {
         let s = engine.snapshot

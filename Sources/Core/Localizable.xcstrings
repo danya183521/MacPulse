@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "nav.resources": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Resources"}},"ru":{"stringUnit":{"state":"translated","value":"Ресурсы"}}}},
     "metric.cpu": {
       "localizations": {
         "ru": {
