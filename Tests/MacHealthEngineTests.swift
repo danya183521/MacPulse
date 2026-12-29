@@ -605,6 +605,158 @@ final class MacHealthEngineTests: XCTestCase {
         }
     }
 
+    func testDiagnosticsPressureAndRecovery() {
+        let engine = MacHealthEngine(defaults: nil)
+        var history = DiagnosticHistory()
+        for t in stride(from: 0, through: 80, by: 5) {
+            let sample = snapshot(Double(t), pressure: t < 5 || t >= 50 ? 1 : t < 30 ? 2 : 4, swap: 1e9 + Double(t) * 1e7)
+            history.ingest(sample, health: engine.evaluate(sample))
+            XCTAssertEqual(history.episodes.count, t < 20 ? 0 : 1)
+        }
+        let event = history.episodes.first!
+        XCTAssertEqual(event.state, .recovered)
+        XCTAssertEqual(event.duration, 75)
+        XCTAssertEqual(event.before, 1)
+        XCTAssertEqual(event.initial, 2)
+        XCTAssertEqual(event.peak, 4)
+        XCTAssertEqual(event.latest, 1)
+        XCTAssertEqual(event.swapGrowth, 0.75)
+    }
+
+    func testDiagnosticsStorageDropAndDeduplication() {
+        for step in [1, 2, 5, 10] {
+            let engine = MacHealthEngine(defaults: nil)
+            var history = DiagnosticHistory()
+            for t in stride(from: 0, through: 120, by: step) {
+                let free = t < 10 || t >= 90 ? 100.0 : t < 60 ? 94 : 80
+                let sample = snapshot(Double(t), storageAvailable: free * 1e9)
+                history.ingest(sample, health: engine.evaluate(sample))
+            }
+            XCTAssertEqual(history.episodes.count, 1)
+            XCTAssertEqual(history.episodes.first?.before, 100)
+            XCTAssertEqual(history.episodes.first?.peak, 80)
+            XCTAssertEqual(history.episodes.first?.state, .recovered)
+        }
+    }
+
+    func testDiagnosticsGapsAndSensorLoss() {
+        let engine = MacHealthEngine(defaults: nil)
+        var history = DiagnosticHistory()
+        for t in [0.0, 10, 20, 100, 110, 120, 130] {
+            var sample = snapshot(t, pressure: 4)
+            if t == 130 { sample.values["pressure"] = nil }
+            history.ingest(sample, health: engine.evaluate(sample))
+        }
+        XCTAssertEqual(history.episodes.map(\.state), [.interrupted, .interrupted])
+        XCTAssertEqual(history.episodes.map(\.duration), [20, 20])
+    }
+
+    func testDiagnosticsWorkAndSpikesAreQuiet() {
+        let engine = MacHealthEngine(defaults: nil)
+        var history = DiagnosticHistory()
+        for t in stride(from: 0, through: 360, by: 5) {
+            let busy = t > 120
+            var sample = snapshot(Double(t), cpu: busy ? 100 : 5, pressure: t == 30 ? 4 : 1,
+                                  cpuTemperature: t == 50 ? 100 : 50, batteryPower: busy ? -32 : -6,
+                                  storageAvailable: t == 90 ? 50e9 : 100e9)
+            sample.values["diskRead"] = 2e9
+            history.ingest(sample, health: engine.evaluate(sample))
+        }
+        XCTAssertTrue(history.episodes.isEmpty)
+    }
+
+    func testDiagnosticsDrainAndHeat() {
+        let engine = MacHealthEngine(defaults: nil)
+        var history = DiagnosticHistory()
+        for t in stride(from: 0, through: 300, by: 5) {
+            let high = t > 120 && t < 250
+            var sample = snapshot(Double(t), cpuTemperature: high ? 95 : 50, batteryPower: high ? -32 : -6)
+            sample.values["battery"] = 80 - Double(t) / 60
+            history.ingest(sample, health: engine.evaluate(sample))
+        }
+        XCTAssertEqual(Set(history.episodes.map(\.kind)), [.heat, .drain])
+        XCTAssertTrue(history.episodes.allSatisfy { $0.state == .recovered })
+        XCTAssertEqual(history.episodes.first { $0.kind == .heat }?.peakTemperature, 95)
+        XCTAssertEqual(history.episodes.first { $0.kind == .heat }?.peak, 95)
+        XCTAssertEqual(history.episodes.first { $0.kind == .drain }?.peak, 32)
+    }
+
+    func testDiagnosticsInterruptedTemperatureAndBatteryHeat() {
+        let engine = MacHealthEngine(defaults: nil)
+        var history = DiagnosticHistory()
+        for t in stride(from: 0, through: 110, by: 10) {
+            var sample = snapshot(Double(t), cpuTemperature: 97)
+            if t >= 60 { sample.values["cpuTemperature"] = nil }
+            sample.values["batteryTemperature"] = t < 80 ? 46 : 34
+            history.ingest(sample, health: engine.evaluate(sample))
+        }
+        XCTAssertEqual(history.episodes.count, 2)
+        XCTAssertEqual(history.episodes.first { $0.kind == .heat }?.state, .interrupted)
+        XCTAssertEqual(history.episodes.first { $0.kind == .batteryHeat }?.state, .recovered)
+    }
+
+    func testDiagnosticsRecorderCheckpointsAndRangeOverlap() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("history.json")
+        let recorder = DiagnosticRecorder(url: file)
+        let engine = MacHealthEngine(defaults: nil)
+        for t in stride(from: 0, through: 80, by: 10) {
+            let sample = snapshot(Double(t), thermalState: 2)
+            recorder.record(sample, health: engine.evaluate(sample))
+        }
+        let checkpoint = try recorder.archive.read(now: start.addingTimeInterval(80))
+        XCTAssertEqual(checkpoint.episodes.first?.duration, 60)
+        recorder.interrupt()
+        let restored = try recorder.archive.read(now: start.addingTimeInterval(80))
+        XCTAssertEqual(restored.episodes.first?.duration, 80)
+        XCTAssertEqual(DiagnosticHistory.visible(restored.episodes, days: 1, now: start.addingTimeInterval(86450)).count, 1)
+        XCTAssertTrue(DiagnosticHistory.visible(restored.episodes, days: 1, now: start.addingTimeInterval(86481)).isEmpty)
+    }
+
+    func testDiagnosticsArchiveRestartAndClear() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("history.json")
+        let recorder = DiagnosticRecorder(url: file)
+        let engine = MacHealthEngine(defaults: nil)
+        var sample = snapshot(0, thermalState: 2)
+        sample.date = Date()
+        sample.info["secret"] = "/private/example"
+        recorder.load()
+        recorder.record(sample, health: engine.evaluate(sample))
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("private"))
+        let restored = DiagnosticRecorder(url: file)
+        restored.load()
+        XCTAssertEqual(restored.history.episodes.first?.state, .interrupted)
+        XCTAssertFalse(restored.failed)
+        try Data("broken".utf8).write(to: file)
+        let broken = DiagnosticRecorder(url: file)
+        broken.load()
+        broken.record(sample, health: engine.evaluate(sample))
+        XCTAssertTrue(broken.failed)
+        XCTAssertEqual(try Data(contentsOf: file), Data("broken".utf8))
+        broken.clear()
+        XCTAssertFalse(broken.failed)
+        XCTAssertTrue(broken.history.episodes.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testDiagnosticsRangeAndBounds() {
+        let engine = MacHealthEngine(defaults: nil)
+        var history = DiagnosticHistory()
+        for i in 0..<205 {
+            let sample = snapshot(Double(i * 60), thermalState: 2)
+            history.ingest(sample, health: engine.evaluate(sample))
+        }
+        XCTAssertEqual(history.episodes.count, 200)
+        let later = start.addingTimeInterval(2 * 86400)
+        XCTAssertTrue(DiagnosticHistory.visible(history.episodes, days: 1, now: later).isEmpty)
+        XCTAssertEqual(DiagnosticHistory.visible(history.episodes, days: 7, now: later).count, 200)
+        let expired = DiagnosticHistory(restoring: history.episodes, now: start.addingTimeInterval(31 * 86400))
+        XCTAssertTrue(expired.episodes.isEmpty)
+    }
+
     private func snapshot(
         _ seconds: Double,
         cpu: Double = 8,

@@ -1,4 +1,7 @@
 import XCTest
+#if os(macOS)
+import SwiftUI
+#endif
 @testable import MacPulse
 
 final class MacPulseTests: XCTestCase {
@@ -66,12 +69,41 @@ final class MacPulseTests: XCTestCase {
         let wrapped = counters.updateInterface("en0", received: NSNumber(value: UInt64(UInt32.max)+11), sent: 200, timestamp: 201)
         XCTAssertEqual(wrapped["download"], 20); XCTAssertEqual(wrapped["upload"], 100)
     }
+    @MainActor func testNativeDiagnosticsDashboard() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = url.lastPathComponent
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let preferences = Preferences(defaults: defaults)
+        let monitor = ProcessMonitor()
+        let engine = SamplingEngine(preferences: preferences, processMonitor: monitor, healthDefaults: nil, diagnosticURL: url)
+        defer {
+            engine.shutdown()
+            engine.journal.clear()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        XCTAssertTrue(SectionPage.allCases.contains(.diagnostics))
+        let dashboard = DashboardView(engine: engine, preferences: preferences, processMonitor: monitor,
+                                      selection: .constant(.diagnostics))
+        let host = NSHostingView(rootView: dashboard)
+        host.frame = CGRect(x: 0, y: 0, width: 1100, height: 780)
+        host.layoutSubtreeIfNeeded()
+        let sample = Snapshot(values: ["thermalState": 2])
+        engine.journal.record(sample, health: MacHealthEngine(defaults: nil).evaluate(sample))
+        for _ in 0..<40 where engine.journal.episodes.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(engine.journal.episodes.contains { $0.kind == .heat })
+        host.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(host.fittingSize.height, 0)
+        engine.journal.clear()
+        for _ in 0..<40 where !engine.journal.episodes.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(engine.journal.episodes.isEmpty)
+    }
+
     @MainActor func testNativeStatusItemReceivesLiveSamples() async throws {
         let suite = "local.macpulse.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         let preferences = Preferences(defaults: defaults)
         preferences.menu = [.cpu]; preferences.interval = 1
-        let engine = SamplingEngine(preferences: preferences)
+        let engine = SamplingEngine(preferences: preferences, diagnosticURL: FileManager.default.temporaryDirectory.appendingPathComponent(suite))
         let status = StatusBarController(engine: engine, preferences: preferences)
         defer { status.shutdown(); engine.shutdown(); defaults.removePersistentDomain(forName: suite) }
         try await Task.sleep(for: .seconds(2.5))
