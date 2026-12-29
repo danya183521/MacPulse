@@ -1,93 +1,83 @@
-# MacPulse
+<p align="center">
+  <img src="Design/MacPulse-Icon.png" width="128" height="128" alt="MacPulse icon">
+</p>
 
-MacPulse is a native macOS system monitor for Apple Silicon Macs. It combines a compact Menu Bar monitor with a detailed SwiftUI dashboard, local history, alerts, and a Mac Health Engine.
+<h1 align="center">MacPulse</h1>
+<p align="center">A native menu bar monitor for Apple silicon Macs.<br>
+See what is busy now, how much headroom remains and what changed while you were working.</p>
+<p align="center">
+  <a href="#build-and-install">Build and install</a> ·
+  <a href="Docs/MacHealthEngine.md">Score model (RU)</a> ·
+  <a href="Docs/Diagnostics.md">Diagnostics</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-MacPulse is built with Swift, SwiftUI, AppKit, Charts, WidgetKit, IOKit, Mach APIs, Network/SystemConfiguration, and small native Objective-C bridges where macOS exposes hardware data. It has no Electron, web runtime, third-party runtime dependencies, account system, or backend.
+> **Source update** · Build from `main` for the dynamic Health score, diagnostics timeline and refreshed interface. The [v1.0.0 download](https://github.com/danya183521/MacPulse/releases/tag/v1.0.0) predates these changes. Both builds currently display the same version number.
 
-## Features
+## Start with a question
 
-- CPU: total and per-core activity where available, cluster information, temperature, and power.
-- GPU: utilization, temperature, memory, and power where available.
-- Neural Engine: ANE power channel, status, rolling average, peak, and bounded history when the Mac exposes the IOReport channel.
-- Memory: physical, used, available, wired, compressed, cached, swap, and memory pressure.
-- Thermals: CPU/GPU and other named thermal sensors with honest unavailable states.
-- Battery: charge, charging state, health, cycles, capacity, temperature, voltage, current, power, and estimates where supported.
-- Power: CPU, GPU, ANE, compute, package/system, and adapter values are kept separate and labelled by their actual source.
-- Network: download/upload rates, active interface, local address, and Wi-Fi details where macOS permits access.
-- Storage: capacity, used/free space, volumes, and disk activity.
-- Processes: read-only CPU, memory, disk, wakeup, and MacPulse Energy Score data with search, sorting, and filters.
-- Mac Health Engine: explainable local health conditions for compute, memory, thermals, battery, and storage with duration, hysteresis, baseline, recovery, and recommendations.
-- [Diagnostics](Docs/Diagnostics.md): a local timeline of resource changes with measured peaks, recovery, possible explanations and next steps.
-- Menu Bar monitoring: user-selectable metrics, saved order, compact formatting, and an overflow indicator when the Menu Bar is full.
+| What do you want to know? | Where to look |
+| --- | --- |
+| Is the Mac busy right now? | Choose and reorder menu bar metrics. Open the Quick Panel for live readings and a shortcut to Mac Health. |
+| Why did the score drop? | Open **Overview → Mac Health** for measured values, duration, deductions and suggested next steps. |
+| What happened earlier? | Open **Diagnostics** and select 24 hours, 7 days or 30 days. Compare the start, peak and last observation of each episode. |
+| Which apps are using resources? | Sort and filter the read-only **Processes** view by resource use. Process activity alone cannot establish what caused an episode. |
 
-## Local-only and privacy
+The dashboard covers CPU and GPU activity, memory pressure and swap, temperatures, battery and power, network throughput, storage and disk activity. English and Russian are available. You can configure thresholds for temperature, free space and low battery.
 
-MacPulse is local-only. System metrics, history, preferences, and health analysis stay on the Mac. The application does not send telemetry, metrics, analytics, crash payloads, or personal data to a server.
+## How Mac Health works
 
-## Requirements
+The 0–100 score estimates current operating headroom. It cannot measure physical wear or predict hardware failure. Sustained CPU or GPU saturation can leave less room for other work. A busy compiler alone does not warrant a high-severity alert. High RAM use can also be normal when macOS reports green memory pressure.
 
-- macOS 14.0 or later.
-- Xcode with a macOS 14 SDK or newer for building from source.
-- Apple Silicon is the primary supported and tested platform.
+For example, storage uses a reserve of 8% of volume capacity, bounded between 10 and 25 decimal GB. As free space falls below that reserve, the deduction grows continuously. On a 1,000 GB volume with all other signals healthy, the model gives these results.
 
-Intel Macs may be able to compile the project, but Apple Silicon sensor coverage and hardware-specific readings are not validated there. Some metrics also depend on the Mac model, macOS version, permissions, power state, and whether a particular sensor or private IOReport channel is exposed. Missing data is shown as unavailable; it is not replaced with a guessed value.
+| Free space | 25 GB | 19 GB | 10 GB | 5 GB | 1 GB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Overall score | 100 | 97 | 84 | 69 | 44 |
 
-## Download a release
+Related readings share a deduction. Independent factors reduce the remaining score. If essential evidence disappears, the score shows **—** and known issues remain visible. See the [calibration tables and examples](Docs/MacHealthEngine.md).
 
-After the public repository is connected, download `MacPulse-1.0.0.zip` from the repository's GitHub Releases page and move `MacPulse.app` to `Applications`.
+## Reading the timeline
 
-The first downloadable artifact is a local ad-hoc build. It is not Developer ID signed, notarized, or distributed through the Mac App Store. macOS may require the user to approve the first launch in Privacy & Security or by using Open from the Finder context menu.
+Diagnostics records sustained memory pressure, thermal events, battery drain and significant changes in free space. Each episode shows its duration, measured changes, possible explanation, confidence and a suggested action.
 
-## Build from source
+For example, if memory pressure rises during a build and the Mac sleeps before pressure returns to normal, the episode ends at the last observation. **Observation ended** means continuity was lost. **Recovered** requires sustained evidence of recovery. Overlapping episodes show timing alone. [See detection and recovery rules](Docs/Diagnostics.md).
 
-1. Clone the repository.
-2. Open `MacPulse.xcodeproj` in Xcode.
-3. Select the `MacPulse` scheme and `My Mac` destination.
-4. Choose the `Release` configuration and press Run.
+## Privacy and storage
 
-For a command-line Release build:
+MacPulse runs locally without an account, backend or telemetry. The SwiftUI dashboard and menu bar share the same sampler. Live charts use bounded in-memory history. Sampling pauses during sleep.
+
+Diagnostics keeps up to 200 summaries in `~/Library/Application Support/MacPulse/diagnostics-v1.json`. Closed episodes expire after 30 days. The archive excludes process names, file paths, command arguments and network identifiers. **Diagnostics → Clear history** clears the archive after confirmation and leaves preferences and Health baselines intact.
+
+## Build and install
+
+Use an Apple silicon Mac running macOS 14 or later with full Xcode and a macOS 14 or newer SDK. The project uses SwiftUI, AppKit, Charts and native sensor bridges. It has no third-party runtime dependencies.
 
 ```sh
+git clone https://github.com/danya183521/MacPulse.git
+cd MacPulse
 MACPULSE_CONFIGURATION=Release ./Scripts/build.sh build
+open build/Build/Products/Release/MacPulse.app
 ```
 
-The script uses the Xcode installation selected on the local machine. The project has no external package or file dependency. All application source, native bridges, icon resources, localizations, entitlements, tests, and the Xcode project are stored in this repository.
+To install, quit MacPulse and drag the built app into **Applications** in Finder. If you have an older copy, back it up before replacing it. For development, open `MacPulse.xcodeproj`, select the **MacPulse** scheme and run on **My Mac**.
 
-## Screenshots
+The default local build uses ad-hoc signing. It has no Developer ID signature or notarization. WidgetKit data sharing requires Apple Development signing and a matching App Group. Notifications and launch at login depend on macOS permissions.
 
-Screenshots of the Dashboard, Menu Bar panel, Menu Bar monitoring, Mac Health Engine, and Settings will be attached to the GitHub release and added here as the public release page is created.
+## Tests
 
-## Architecture
+On an Apple silicon Mac with Xcode, run the native suite from the repository root.
 
-```text
-Native sensors and system APIs
-            ↓
-      SensorWorker → Snapshot
-            ↓
-      SamplingEngine
-       ├── bounded history → Charts
-       ├── Menu Bar and Quick Panel
-       ├── Dashboard and Settings
-       ├── Mac Health Engine and alerts
-       └── optional WidgetKit snapshot
+```sh
+./Scripts/build.sh test
 ```
 
-The UI does not read sensors directly. Sampling is centralized, live chart history is bounded in memory, diagnostics keeps up to 200 local summaries for 30 days, unavailable readings stay unavailable, and a single read-only process timer runs every five seconds in the background for Health. The Processes screen temporarily uses its selected interval. Both samplers pause during system sleep.
+This exercises the scoring model, episode persistence, sampling, status item and hosted SwiftUI views. For Linux with Swift 6.1 and Python 3, run `python3 Scripts/test-portable.py`. The portable runner substitutes the thermal-state enum and removes Apple UI bindings. It cannot validate hardware or render macOS views.
 
-## Known limitations
+## Hardware limits
 
-- Hardware sensor names, units, and availability can change between Mac models and macOS releases.
-- Several readings use undocumented or private macOS interfaces and may become unavailable after a system update.
-- ANE currently reports a power line when available; it does not claim to be ANE utilization, frequency, or workload attribution.
-- IOReport values represent the exposed energy model and are not laboratory-calibrated wall-power measurements.
-- WidgetKit's shared App Group path requires a valid Apple Development identity and matching entitlements; it is outside the unsigned/ad-hoc release boundary.
-- Launch at Login and notification delivery depend on macOS user consent.
-- This release is not Developer ID signed, notarized, or an App Store submission.
+Sensor coverage depends on the model, macOS version and power state. Private IOReport and SMC interfaces may change. Neural Engine power is measured in watts and cannot establish utilization or identify a workload. Energy estimates may differ from wall power. Intel hardware has not been validated. Missing readings appear as unavailable.
 
 ## License
 
-MacPulse is released under the MIT License. See [LICENSE](LICENSE).
-
-## Disclaimer
-
-MacPulse is an informational monitoring tool. Hardware metrics can depend on the Mac model, Apple Silicon generation, macOS version, power source, permissions, thermal state, and the sensors exposed by the system. Values may be unavailable, delayed, or reported with different semantics on another Mac. Do not use MacPulse as the sole source for safety, hardware warranty, or power-management decisions.
+[MIT](LICENSE) · [Editable icon and export notes](Design/Icon.md)
