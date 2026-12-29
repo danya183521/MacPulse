@@ -71,7 +71,7 @@ Native sensors and system APIs
        └── optional WidgetKit snapshot
 ```
 
-The UI does not read sensors directly. Sampling is centralized, history is bounded in memory, unavailable readings stay unavailable, and the Processes screen uses a separate read-only sampler only while that screen is open.
+The UI does not read sensors directly. Sampling is centralized, history is bounded in memory, unavailable readings stay unavailable, and a single read-only process timer runs every five seconds in the background for Health. The Processes screen temporarily uses its selected interval. Both samplers pause during system sleep.
 
 ## Known limitations
 

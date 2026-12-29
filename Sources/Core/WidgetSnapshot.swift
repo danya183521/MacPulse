@@ -15,6 +15,9 @@ struct WidgetSnapshot: Codable {
         false
         #endif
     }
+    var expires: Date { date.addingTimeInterval(900) }
+    func isStale(at now: Date) -> Bool { now < date || now >= expires }
+
     static var fileURL: URL? {
         guard isConfigured else { return nil }
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?.appendingPathComponent("snapshot.json")

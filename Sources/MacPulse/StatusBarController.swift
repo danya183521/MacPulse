@@ -30,9 +30,10 @@ import Combine
         updateTitle()
     }
     private func updateTitle() {
-        item.button?.title = engine.menuText.isEmpty ? "" : " " + engine.menuText
+        let title = engine.menuText
+        item.button?.title = title.isEmpty ? "" : " " + title
         item.button?.toolTip = L10n.text("MacPulse · Click for details")
-        item.button?.setAccessibilityLabel(L10n.text("MacPulse") + " " + engine.menuText)
+        item.button?.setAccessibilityLabel(L10n.text("MacPulse") + " " + title)
     }
     func popoverDidClose(_ notification: Notification) { popover.contentViewController = nil }
     func shutdown() { subscriptions.removeAll(); popover.performClose(nil); NSStatusBar.system.removeStatusItem(item) }

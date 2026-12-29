@@ -110,6 +110,8 @@ static NSDictionary *networkCounters(void) {
     NSSet *_diskDevices;
     NSUInteger _count;
     NSDictionary *_slow;
+    NSDictionary *_capacity;
+    double _capacityTime;
     io_connect_t _smc;
     NSMutableDictionary *_smcInfo;
     NSArray<NSString *> *_smcKeys;
@@ -243,6 +245,7 @@ static NSDictionary *networkCounters(void) {
     _previousTime = 0;
     _diskReady = NO;
     _count = 0;
+    _capacity = nil;
     if (_lastReport) {
         CFRelease(_lastReport);
         _lastReport = NULL;
@@ -290,7 +293,7 @@ static NSDictionary *networkCounters(void) {
             if (event) {
                 double value = _hidValue(event, 15 << 16);
                 CFRelease(event);
-                if (name && isfinite(value) && value > 0 && value < 150)
+                if ([name isKindOfClass:NSString.class] && isfinite(value) && value > 0 && value < 150)
                     values[name] = @(value);
             }
         }
@@ -308,8 +311,13 @@ static NSDictionary *networkCounters(void) {
     if (!_subscription)
         return @{};
     CFDictionaryRef next = _samples(_subscription, _channels, NULL);
-    if (!next)
+    if (!next) {
+        // elapsed measures only the latest interval. Never span a failed read.
+        if (_lastReport)
+            CFRelease(_lastReport);
+        _lastReport = NULL;
         return @{};
+    }
     NSMutableDictionary *power = [NSMutableDictionary dictionary];
     if (_lastReport && elapsed > 0 && elapsed < 60) {
         CFDictionaryRef delta = _delta(_lastReport, next, NULL);
@@ -323,8 +331,11 @@ static NSDictionary *networkCounters(void) {
                                  : [unit isEqual:@"nJ"] ? 1e9
                                                         : 0;
                 int64_t energy = _integer(ch, 0);
-                if (divisor && energy >= 0 && name)
-                    power[name] = @(energy / divisor / elapsed);
+                if (divisor && energy >= 0 && name) {
+                    double watts = energy / divisor / elapsed;
+                    if (isfinite(watts) && watts < 1000)
+                        power[name] = @(watts);
+                }
             }
             CFRelease(delta);
         }
@@ -369,6 +380,8 @@ static NSDictionary *networkCounters(void) {
         }
         _ticks = current;
         vm_deallocate(mach_task_self(), (vm_address_t)info, count * sizeof(integer_t));
+    } else {
+        _ticks = nil;
     }
     vm_statistics64_data_t vm = {0};
     mach_msg_type_number_t vmCount = HOST_VM_INFO64_COUNT;
@@ -435,6 +448,25 @@ static NSDictionary *networkCounters(void) {
                                                          received:cur.count == 2 ? cur[0] : nil
                                                              sent:cur.count == 2 ? cur[1] : nil
                                                         timestamp:now]];
+    // Refresh capacity independently of the expensive mounted-volume inventory.
+    if (!_capacity || now - _capacityTime >= 10) {
+        NSMutableDictionary *capacity = [NSMutableDictionary dictionary];
+        NSURL *root = [NSURL fileURLWithPath:NSHomeDirectory()];
+        NSDictionary *disk =
+            [root resourceValuesForKeys:@[ NSURLVolumeTotalCapacityKey, NSURLVolumeAvailableCapacityKey ]
+                                  error:nil];
+        NSNumber *total = disk[NSURLVolumeTotalCapacityKey], *avail = disk[NSURLVolumeAvailableCapacityKey];
+        if ([total isKindOfClass:NSNumber.class] && [avail isKindOfClass:NSNumber.class] &&
+            total.doubleValue > 0 && avail.doubleValue >= 0 && avail.doubleValue <= total.doubleValue) {
+            capacity[@"storageTotal"] = total;
+            capacity[@"storageAvailable"] = avail;
+            capacity[@"storageUsed"] = @(total.doubleValue - avail.doubleValue);
+            capacity[@"storage"] = @(100 * (total.doubleValue - avail.doubleValue) / total.doubleValue);
+        }
+        _capacityTime = now;
+        _capacity = capacity;
+    }
+    [r addEntriesFromDictionary:_capacity];
     if (_count % 15 == 0 || !_slow) {
         NSMutableDictionary *slow = [NSMutableDictionary dictionary];
         slow[@"model"] = sysString("hw.model");
@@ -454,17 +486,6 @@ static NSDictionary *networkCounters(void) {
         char hostname[256] = {0};
         gethostname(hostname, sizeof(hostname) - 1);
         slow[@"hostname"] = @(hostname);
-        NSURL *root = [NSURL fileURLWithPath:NSHomeDirectory()];
-        NSDictionary *disk =
-            [root resourceValuesForKeys:@[ NSURLVolumeTotalCapacityKey, NSURLVolumeAvailableCapacityKey ]
-                                  error:nil];
-        NSNumber *total = disk[NSURLVolumeTotalCapacityKey], *avail = disk[NSURLVolumeAvailableCapacityKey];
-        if (total && avail && total.doubleValue > 0) {
-            slow[@"storageTotal"] = total;
-            slow[@"storageAvailable"] = avail;
-            slow[@"storageUsed"] = @(total.doubleValue - avail.doubleValue);
-            slow[@"storage"] = @(100 * (total.doubleValue - avail.doubleValue) / total.doubleValue);
-        }
         NSMutableArray *volumes = [NSMutableArray array];
         for (NSURL *url in [NSFileManager.defaultManager
                  mountedVolumeURLsIncludingResourceValuesForKeys:@[
@@ -514,33 +535,33 @@ static NSDictionary *networkCounters(void) {
         for (NSString *key in mapping)
             if ([battery[key] isKindOfClass:NSNumber.class])
                 r[mapping[key]] = battery[key];
-        if (battery[@"Temperature"])
+        if ([battery[@"Temperature"] isKindOfClass:NSNumber.class])
             r[@"batteryTemperature"] = @([battery[@"Temperature"] doubleValue] / 100);
-        if (battery[@"Voltage"])
+        if ([battery[@"Voltage"] isKindOfClass:NSNumber.class])
             r[@"voltage"] = @([battery[@"Voltage"] doubleValue] / 1000);
         NSNumber *current = battery[@"InstantAmperage"] ?: battery[@"Amperage"];
-        if (current)
+        if ([current isKindOfClass:NSNumber.class])
             r[@"amperage"] = @(current.longLongValue / 1000.0);
-        if (battery[@"UpdateTime"])
+        if ([battery[@"UpdateTime"] isKindOfClass:NSNumber.class])
             r[@"batteryAge"] =
                 @(fmax(0, NSDate.date.timeIntervalSince1970 - [battery[@"UpdateTime"] doubleValue]));
-        if (r[@"amperage"] && r[@"voltage"])
+        if (r[@"amperage"] && [r[@"voltage"] doubleValue] > 0)
             r[@"batteryPower"] = @([r[@"amperage"] doubleValue] * [r[@"voltage"] doubleValue]);
-        if ([r[@"designCapacity"] doubleValue] > 0 && r[@"maxCapacity"])
+        if ([r[@"designCapacity"] doubleValue] > 0 && [r[@"maxCapacity"] doubleValue] > 0)
             r[@"batteryHealth"] =
                 @(100 * [r[@"maxCapacity"] doubleValue] / [r[@"designCapacity"] doubleValue]);
         NSDictionary *adapter = battery[@"AdapterDetails"];
         if ([adapter isKindOfClass:NSDictionary.class]) {
             NSNumber *watts = adapter[@"Watts"], *millivolts = adapter[@"AdapterVoltage"], *milliamps = adapter[@"Current"];
-            if (watts.doubleValue > 0) r[@"adapterRatedPower"] = watts;
-            if (millivolts.doubleValue > 0) r[@"adapterVoltage"] = @(millivolts.doubleValue / 1000.0);
-            if (milliamps.doubleValue > 0) r[@"adapterCurrent"] = @(milliamps.doubleValue / 1000.0);
+            if ([watts isKindOfClass:NSNumber.class] && watts.doubleValue > 0) r[@"adapterRatedPower"] = watts;
+            if ([millivolts isKindOfClass:NSNumber.class] && millivolts.doubleValue > 0) r[@"adapterVoltage"] = @(millivolts.doubleValue / 1000.0);
+            if ([milliamps isKindOfClass:NSNumber.class] && milliamps.doubleValue > 0) r[@"adapterCurrent"] = @(milliamps.doubleValue / 1000.0);
         }
         NSDictionary *telemetry = battery[@"PowerTelemetryData"];
-        NSNumber *systemPowerIn = telemetry[@"SystemPowerIn"];
-        if (systemPowerIn.doubleValue > 0) r[@"adapterInputPower"] = @(systemPowerIn.doubleValue / 1000.0);
+        NSNumber *systemPowerIn = [telemetry isKindOfClass:NSDictionary.class] ? telemetry[@"SystemPowerIn"] : nil;
+        if ([systemPowerIn isKindOfClass:NSNumber.class] && systemPowerIn.doubleValue > 0) r[@"adapterInputPower"] = @(systemPowerIn.doubleValue / 1000.0);
         NSNumber *timeRemaining = battery[@"TimeRemaining"];
-        if (timeRemaining.doubleValue >= 0 && timeRemaining.doubleValue < 65535)
+        if ([timeRemaining isKindOfClass:NSNumber.class] && timeRemaining.doubleValue > 0 && timeRemaining.doubleValue < 65535)
             r[@"systemTimeRemainingMinutes"] = timeRemaining;
     }
     // Общие сведения о батарее читаем через публичный API; регистр дополняет деталями.
@@ -564,8 +585,10 @@ static NSDictionary *networkCounters(void) {
         CFRelease(sourceInfo);
     }
     NSDictionary *gpu = registry(@"IOAccelerator").firstObject[@"PerformanceStatistics"];
+    if (![gpu isKindOfClass:NSDictionary.class])
+        gpu = nil;
     NSNumber *util = gpu[@"Device Utilization %"];
-    if (util && util.doubleValue >= 0 && util.doubleValue <= 100)
+    if ([util isKindOfClass:NSNumber.class] && util.doubleValue >= 0 && util.doubleValue <= 100)
         r[@"gpu"] = util;
     if (gpu[@"In use system memory"])
         r[@"gpuMemory"] = gpu[@"In use system memory"];
@@ -614,11 +637,13 @@ static NSDictionary *networkCounters(void) {
     NSMutableSet *devices = [NSMutableSet set];
     for (NSDictionary *disk in registry(@"IOBlockStorageDriver")) {
         NSDictionary *s = disk[@"Statistics"];
-        if (s[@"Bytes (Read)"] && s[@"Bytes (Write)"]) {
+        if ([s isKindOfClass:NSDictionary.class] && disk[@"MPRegistryID"] &&
+            [s[@"Bytes (Read)"] isKindOfClass:NSNumber.class] &&
+            [s[@"Bytes (Write)"] isKindOfClass:NSNumber.class] &&
+            [s[@"Bytes (Read)"] doubleValue] >= 0 && [s[@"Bytes (Write)"] doubleValue] >= 0) {
             read += [s[@"Bytes (Read)"] unsignedLongLongValue];
             write += [s[@"Bytes (Write)"] unsignedLongLongValue];
-            if (disk[@"MPRegistryID"])
-                [devices addObject:disk[@"MPRegistryID"]];
+            [devices addObject:disk[@"MPRegistryID"]];
             found = YES;
         }
     }

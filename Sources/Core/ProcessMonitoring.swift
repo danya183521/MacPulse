@@ -25,6 +25,9 @@ struct ProcessRecord: Identifiable, Equatable {
     let processState: String?
 
     var id: Int32 { pid }
+    func continues(_ previous: ProcessRecord) -> Bool {
+        pid == previous.pid && startDate != nil && startDate == previous.startDate
+    }
     var networkTotalRate: Double? {
         guard let download = networkDownload, let upload = networkUpload else { return nil }
         return download + upload
@@ -73,6 +76,18 @@ enum ProcessSort: String, CaseIterable, Identifiable {
     }
 }
 
+struct SamplingSession {
+    private(set) var generation = 0
+
+    mutating func invalidate() { generation &+= 1 }
+
+    func accepts(_ token: Int, date: Date, last: Date?, now: Date = Date()) -> Bool {
+        let age = now.timeIntervalSince(date)
+        return token == generation && age >= 0 && age <= Snapshot.maxGap &&
+            (last.map { date > $0 } ?? true)
+    }
+}
+
 struct ProcessSample {
     let date: Date
     let records: [ProcessRecord]
@@ -87,16 +102,14 @@ final class ProcessSampler: @unchecked Sendable {
         let wakeups: UInt64
         let diskRead: UInt64
         let diskWrite: UInt64
-        let date: Date
+        let uptime: TimeInterval
     }
 
     private var previous: [Int32: Counters] = [:]
-    func reset() {
-        previous.removeAll(keepingCapacity: true)
-    }
 
     func sample() -> ProcessSample {
         let now = Date()
+        let uptime = ProcessInfo.processInfo.systemUptime
         let pids = processIDs()
         var current: [Int32: Counters] = [:]
         var records: [ProcessRecord] = []
@@ -107,28 +120,31 @@ final class ProcessSampler: @unchecked Sendable {
             let task = taskInfo(pid)
             let path = executablePath(pid)
             let name = path?.split(separator: "/").last.map(String.init) ?? base.name
-            let startDate = Date(timeIntervalSince1970: TimeInterval(base.startSeconds) + TimeInterval(base.startMicroseconds) / 1_000_000)
+            let startDate = base.startSeconds == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(base.startSeconds) + TimeInterval(base.startMicroseconds) / 1_000_000)
             let counters = Counters(startDate: startDate,
                                     userTime: usage.userTime,
                                     systemTime: usage.systemTime,
                                     wakeups: usage.wakeups,
                                     diskRead: usage.diskRead,
                                     diskWrite: usage.diskWrite,
-                                    date: now)
+                                    uptime: uptime)
             current[pid] = counters
 
             let old = previous[pid]
-            let sameProcess = old?.startDate == startDate
-            let elapsed = sameProcess ? now.timeIntervalSince(old!.date) : 0
+            let sameProcess = base.startSeconds > 0 && old?.startDate == startDate
+            let elapsed = old.map { uptime - $0.uptime } ?? 0
             let cpu: Double?
             let wakeupsRate: Double?
             let diskReadRate: Double?
             let diskWriteRate: Double?
-            if sameProcess, elapsed > 0 {
-                cpu = max(0, Double(delta(counters.userTime, old!.userTime) + delta(counters.systemTime, old!.systemTime)) / 1_000_000_000 / elapsed * 100)
-                wakeupsRate = Double(delta(counters.wakeups, old!.wakeups)) / elapsed
-                diskReadRate = Double(delta(counters.diskRead, old!.diskRead)) / elapsed
-                diskWriteRate = Double(delta(counters.diskWrite, old!.diskWrite)) / elapsed
+            if sameProcess, let old, elapsed > 0, elapsed <= Snapshot.maxGap,
+               counters.userTime >= old.userTime, counters.systemTime >= old.systemTime,
+               counters.wakeups >= old.wakeups, counters.diskRead >= old.diskRead,
+               counters.diskWrite >= old.diskWrite {
+                cpu = max(0, (Double(counters.userTime - old.userTime) + Double(counters.systemTime - old.systemTime)) / 1_000_000_000 / elapsed * 100)
+                wakeupsRate = Double(delta(counters.wakeups, old.wakeups)) / elapsed
+                diskReadRate = Double(delta(counters.diskRead, old.diskRead)) / elapsed
+                diskWriteRate = Double(delta(counters.diskWrite, old.diskWrite)) / elapsed
             } else {
                 cpu = nil
                 wakeupsRate = nil
@@ -267,7 +283,19 @@ final class ProcessSampler: @unchecked Sendable {
     @Published private(set) var isSampling = false
     @Published private(set) var sampleDurationMilliseconds = 0.0
 
-    private let sampler = ProcessSampler()
+    private var session = SamplingSession()
+    private var suspended = false
+
+    func setSuspended(_ value: Bool) {
+        suspended = value
+        applyDesiredInterval()
+    }
+
+    func freshRecords(at date: Date) -> [ProcessRecord] {
+        guard let lastUpdated, isSampling, date.timeIntervalSince(lastUpdated) >= 0,
+              date.timeIntervalSince(lastUpdated) <= interval * 2 + 1 else { return [] }
+        return records
+    }
     private let queue = DispatchQueue(label: "local.macpulse.processes", qos: .utility)
     private var timer: DispatchSourceTimer?
     private var interval = 2.0
@@ -304,8 +332,13 @@ final class ProcessSampler: @unchecked Sendable {
     }
 
     private func applyDesiredInterval() {
-        let desired = interactiveInterval ?? (backgroundEnabled ? backgroundInterval : nil)
+        let desired = suspended ? nil : (interactiveInterval ?? (backgroundEnabled ? backgroundInterval : nil))
         guard let desired else {
+            session.invalidate()
+            records = []
+            history = [:]
+            applicationMetadata = [:]
+            lastUpdated = nil
             timer?.cancel()
             timer = nil
             isSampling = false
@@ -316,14 +349,20 @@ final class ProcessSampler: @unchecked Sendable {
         timer = nil
         interval = desired
         isSampling = true
-        sampler.reset()
+        session.invalidate()
+        let token = session.generation
+        // Each timer owns its mutable counters exclusively on the serial queue.
+        let sampler = ProcessSampler()
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: desired, leeway: .milliseconds(250))
         timer.setEventHandler { [weak self, sampler] in
             let started = ProcessInfo.processInfo.systemUptime
             let sample = sampler.sample()
             let duration = (ProcessInfo.processInfo.systemUptime - started) * 1000
-            Task { @MainActor [weak self] in self?.receive(sample, duration: duration) }
+            Task { @MainActor [weak self] in
+                guard let self, self.session.accepts(token, date: sample.date, last: self.lastUpdated) else { return }
+                self.receive(sample, duration: duration)
+            }
         }
         self.timer = timer
         timer.resume()
@@ -334,17 +373,20 @@ final class ProcessSampler: @unchecked Sendable {
     }
 
     private func receive(_ sample: ProcessSample, duration: Double) {
+        let previous = Dictionary(records.map { ($0.pid, $0) }, uniquingKeysWith: { _, latest in latest })
+        let contiguous = lastUpdated.map { sample.date.timeIntervalSince($0) <= Snapshot.maxGap } ?? false
+        var nextHistory: [Int32: [ProcessHistoryPoint]] = [:]
         let knownPIDs = Set(sample.records.map(\.pid))
         applicationMetadata = applicationMetadata.filter { knownPIDs.contains($0.key) }
         let missingMetadata = sample.records.contains { record in
             applicationMetadata[record.pid]?.startDate != record.startDate
         }
         if missingMetadata {
-            let applications = Dictionary(uniqueKeysWithValues: NSWorkspace.shared.runningApplications.compactMap { application -> (Int32, NSRunningApplication)? in
+            let applications = Dictionary(NSWorkspace.shared.runningApplications.compactMap { application -> (Int32, NSRunningApplication)? in
                 let pid = application.processIdentifier
                 guard pid > 0 else { return nil }
                 return (pid, application)
-            })
+            }, uniquingKeysWith: { _, latest in latest })
             for record in sample.records where applicationMetadata[record.pid]?.startDate != record.startDate {
                 let application = applications[record.pid]
                 applicationMetadata[record.pid] = (record.startDate, application?.localizedName, application?.bundleIdentifier)
@@ -367,13 +409,13 @@ final class ProcessSampler: @unchecked Sendable {
                                              memoryBytes: record.memoryBytes,
                                              networkRate: record.networkTotalRate,
                                              diskRate: record.diskTotalRate)
-            var points = history[record.pid, default: []]
+            let same = contiguous && previous[record.pid].map(record.continues) == true
+            var points = same ? history[record.pid, default: []] : []
             points.append(point)
             if points.count > 120 { points.removeFirst(points.count - 120) }
-            history[record.pid] = points
+            nextHistory[record.pid] = points
         }
-        let active = Set(sample.records.map(\.pid))
-        history = history.filter { active.contains($0.key) }
+        history = nextHistory
     }
 
     deinit {

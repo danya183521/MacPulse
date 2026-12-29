@@ -23,9 +23,9 @@ import ServiceManagement
         interval = [1.0,2.0,5.0,10.0].contains(rate) ? rate : 2
         appearance = defaults.string(forKey: "appearance") ?? "System"
         alertsEnabled = defaults.bool(forKey: "alertsEnabled")
-        temperatureThreshold = defaults.object(forKey: "temperatureThreshold") as? Double ?? 90
-        batteryThreshold = defaults.object(forKey: "batteryThreshold") as? Double ?? 15
-        storageThreshold = defaults.object(forKey: "storageThreshold") as? Double ?? 10
+        temperatureThreshold = (defaults.object(forKey: "temperatureThreshold") as? Double).flatMap { (60...110).contains($0) ? $0 : nil } ?? 90
+        batteryThreshold = (defaults.object(forKey: "batteryThreshold") as? Double).flatMap { (5...40).contains($0) ? $0 : nil } ?? 15
+        storageThreshold = (defaults.object(forKey: "storageThreshold") as? Double).flatMap { (5...100).contains($0) ? $0 : nil } ?? 10
         let processRate = defaults.double(forKey: "processInterval")
         processInterval = [1.0, 2.0, 5.0, 10.0].contains(processRate) ? processRate : 2
         let processLimit = defaults.integer(forKey: "processTopLimit")

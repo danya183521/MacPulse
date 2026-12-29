@@ -12,6 +12,9 @@ final class MacPulseTests: XCTestCase {
         var policy = AlertPolicy(lastSent: ["temperature": now])
         _ = policy.evaluate(Snapshot(date: now, values: ["cpuTemperature": 95]), temperature: 90, battery: 15, storage: 10)
         XCTAssertTrue(policy.evaluate(Snapshot(date: now.addingTimeInterval(31), values: ["cpuTemperature": 95]), temperature: 90, battery: 15, storage: 10).isEmpty)
+        for t in [3571.0, 3586] {
+            XCTAssertTrue(policy.evaluate(Snapshot(date: now.addingTimeInterval(t), values: ["cpuTemperature": 95]), temperature: 90, battery: 15, storage: 10).isEmpty)
+        }
         XCTAssertEqual(policy.evaluate(Snapshot(date: now.addingTimeInterval(3601), values: ["cpuTemperature": 95]), temperature: 90, battery: 15, storage: 10).count, 1)
     }
     func testHistoryBoundAndExpiry() {
@@ -39,11 +42,13 @@ final class MacPulseTests: XCTestCase {
         let start = Date()
         func snapshot(_ seconds: Double, _ cpu: Double = 95) -> Snapshot { Snapshot(date: start.addingTimeInterval(seconds), values: ["cpuTemperature": cpu]) }
         XCTAssertTrue(policy.evaluate(snapshot(0), temperature: 90, battery: 15, storage: 10).isEmpty)
+        XCTAssertTrue(policy.evaluate(snapshot(15), temperature: 90, battery: 15, storage: 10).isEmpty)
         XCTAssertTrue(policy.evaluate(snapshot(29), temperature: 90, battery: 15, storage: 10).isEmpty)
         XCTAssertEqual(policy.evaluate(snapshot(30), temperature: 90, battery: 15, storage: 10).count, 1)
         XCTAssertTrue(policy.evaluate(snapshot(60), temperature: 90, battery: 15, storage: 10).isEmpty)
         XCTAssertTrue(policy.evaluate(snapshot(100, 70), temperature: 90, battery: 15, storage: 10).isEmpty)
         XCTAssertTrue(policy.evaluate(snapshot(3700), temperature: 90, battery: 15, storage: 10).isEmpty)
+        XCTAssertTrue(policy.evaluate(snapshot(3715), temperature: 90, battery: 15, storage: 10).isEmpty)
         XCTAssertEqual(policy.evaluate(snapshot(3731), temperature: 90, battery: 15, storage: 10).count, 1)
     }
     func testNetworkTransitionsResetAnd64BitCounters() {
@@ -104,6 +109,24 @@ final class MacPulseTests: XCTestCase {
         }
         for value in second.sensors.values { XCTAssertTrue((0...150).contains(value)) }
         worker.reset(); let reset = worker.sample(); XCTAssertNil(reset[.cpu]); XCTAssertNil(reset[.download])
+    }
+
+    @MainActor func testNativeProcessMonitorSuspensionAndStop() async throws {
+        let monitor = ProcessMonitor()
+        monitor.startBackground()
+        monitor.start(interval: 1)
+        monitor.restartIfNeeded(interval: 2)
+        monitor.setSuspended(true)
+        monitor.stop()
+        XCTAssertFalse(monitor.isSampling)
+        monitor.setSuspended(false)
+        XCTAssertTrue(monitor.isSampling)
+        monitor.stopBackground()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(monitor.isSampling)
+        XCTAssertNil(monitor.lastUpdated)
+        XCTAssertTrue(monitor.records.isEmpty)
+        XCTAssertTrue(monitor.history.isEmpty)
     }
 
     func testProcessSamplerEnumeratesCurrentProcessAndKeepsNetworkUnavailable() throws {
@@ -169,6 +192,22 @@ final class MacPulseTests: XCTestCase {
         XCTAssertEqual(intelligence.state, .discharging)
         XCTAssertEqual(intelligence.health!, 77.2727, accuracy: 0.01)
         XCTAssertEqual(intelligence.estimatedRemainingHours!, 2.5, accuracy: 0.001)
+    }
+
+    @MainActor func testShortBatteryIntervalsAndSessionReset() {
+        let battery = BatteryIntelligence()
+        let now = Date()
+        for i in 0...23 {
+            battery.ingest(Snapshot(date: now.addingTimeInterval(Double(i)), values: [
+                "battery": i < 10 ? 80 : 79, "externalPower": 0, "batteryPower": i < 21 ? -5 : -20
+            ]))
+        }
+        XCTAssertNotNil(battery.chargeRate)
+        XCTAssertEqual(battery.insight, .highEnergyUsage)
+        battery.resetSession()
+        XCTAssertNil(battery.chargeRate)
+        XCTAssertTrue(battery.history.isEmpty)
+        XCTAssertEqual(battery.state, .unavailable)
     }
 
     func testANEValidationStateAndSummaries() {

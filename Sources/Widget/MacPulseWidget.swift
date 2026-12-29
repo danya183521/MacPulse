@@ -8,14 +8,17 @@ struct PulseProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<PulseEntry>) -> Void) {
         let now = Date()
         let snapshot = WidgetSnapshot.read()
-        let entries = [PulseEntry(date: now, snapshot: snapshot), PulseEntry(date: now.addingTimeInterval(900), snapshot: snapshot)]
+        var entries = [PulseEntry(date: now, snapshot: snapshot)]
+        if let snapshot, !snapshot.isStale(at: now) {
+            entries.append(PulseEntry(date: snapshot.expires, snapshot: snapshot))
+        }
         completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(900))))
     }
 }
 struct PulseWidgetView: View {
     var entry: PulseEntry
     @Environment(\.widgetFamily) private var family
-    private var stale: Bool { guard let snapshot = entry.snapshot else { return true }; return entry.date.timeIntervalSince(snapshot.date)>900 }
+    private var stale: Bool { guard let snapshot = entry.snapshot else { return true }; return snapshot.isStale(at: entry.date) }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("MacPulse", systemImage: "waveform.path.ecg").font(.headline)
@@ -25,7 +28,7 @@ struct PulseWidgetView: View {
                 HStack(spacing: 4) { Text(stale ? L10n.text("Last reading") : L10n.text("Updated")); Text(snapshot.date, style: .time) }.font(.caption2).foregroundStyle(.secondary)
                 if stale { Text(L10n.text("Open MacPulse to refresh")).font(.caption2).foregroundStyle(.secondary) }
             } else {
-                Text(L10n.text("Open MacPulse to share real system readings.")).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.text(WidgetSnapshot.isConfigured ? "Open MacPulse to share real system readings." : "Developer signing required for shared widget data")).font(.caption).foregroundStyle(.secondary)
             }
         }.containerBackground(.background, for: .widget)
     }

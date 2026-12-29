@@ -73,7 +73,7 @@ struct MenuPanel: View {
                         Text(engine.healthSnapshot.overallTitle).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text("\(engine.healthSnapshot.overallScore)").font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
+                    Text("\(engine.healthSnapshot.scoreText)").font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
                 }
                 .padding(12)
                 .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
@@ -83,7 +83,7 @@ struct MenuPanel: View {
                 ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible()),GridItem(.flexible())], spacing: 12) {
                 ForEach(metrics) { metric in
-                    let value = metric == .health ? "\(engine.healthSnapshot.overallScore)" : metric.format(engine.snapshot[metric])
+                    let value = metric == .health ? "\(engine.healthSnapshot.scoreText)" : metric.format(engine.snapshot[metric])
                     VStack(alignment: .leading, spacing: 5) { Label(metric.title, systemImage: metric.symbol).font(.caption).foregroundStyle(.secondary); Text(value).font(.system(size: 20, weight: .medium, design: .rounded)).monospacedDigit() }.frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 9)).help(metric == .health ? engine.healthSnapshot.summary : (engine.snapshot[metric] == nil ? engine.snapshot.reason(for: metric) : metric.source))
                 }
             }

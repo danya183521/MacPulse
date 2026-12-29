@@ -56,6 +56,12 @@ enum ANEMath {
         self.historyLimit = max(1, historyLimit)
     }
 
+    func resetSession() {
+        history.removeAll()
+        ingest(Snapshot())
+        history.removeAll()
+    }
+
     func ingest(_ snapshot: Snapshot) {
         let value = ANEMath.validPower(snapshot[.anePower])
         let date = snapshot.date

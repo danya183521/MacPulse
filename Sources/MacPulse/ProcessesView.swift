@@ -87,8 +87,10 @@ struct ProcessesView: View {
         .onAppear { monitor.start(interval: preferences.processInterval) }
         .onDisappear { monitor.stop() }
         .onChange(of: preferences.processInterval) { _, value in monitor.restartIfNeeded(interval: value) }
-        .onChange(of: monitor.records) { _, records in
-            if let selectedPID, !records.contains(where: { $0.pid == selectedPID }) { self.selectedPID = nil }
+        .onChange(of: monitor.records) { old, records in
+            guard let selectedPID else { return }
+            if let prior = old.first(where: { $0.pid == selectedPID }),
+               !records.contains(where: { $0.continues(prior) }) { self.selectedPID = nil }
         }
     }
 
@@ -252,5 +254,5 @@ private func bytes(_ value: UInt64?) -> String {
 
 private func rate(_ value: Double?) -> String {
     guard let value, value.isFinite else { return "—" }
-    return ByteCountFormatter.string(fromByteCount: Int64(min(value, Double(Int64.max))), countStyle: .binary) + "/s"
+    return ByteCountFormatter.string(fromByteCount: Int64(min(value, Double(Int64.max).nextDown)), countStyle: .binary) + "/s"
 }

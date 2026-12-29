@@ -25,7 +25,7 @@ struct MacHealthOverviewCard: View {
                     Label(L10n.text("health.title"), systemImage: "gauge.with.dots.needle.67percent")
                         .font(.title2.weight(.semibold))
                     Spacer()
-                    Text("\(snapshot.overallScore) / 100")
+                    Text("\(snapshot.scoreText) / 100")
                         .font(.system(size: 30, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(snapshot.overallSeverity.tint)
@@ -61,7 +61,7 @@ struct MacHealthOverviewCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(L10n.format("health.accessibility.summary", snapshot.overallScore, snapshot.overallTitle))
+        .accessibilityLabel(snapshot.overallScore.map { L10n.format("health.accessibility.summary", $0, snapshot.overallTitle) } ?? snapshot.overallTitle)
         .accessibilityHint(L10n.text("health.openDetails"))
         .accessibilityIdentifier("mac-health-card")
     }
@@ -75,10 +75,10 @@ struct MacHealthDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 HealthHero(snapshot: snapshot)
-                if snapshot.activeIssues.isEmpty {
-                    ContentUnavailableView(L10n.text("health.noIssues"), systemImage: "checkmark.circle", description: Text(snapshot.summary))
+                if snapshot.activeIssues.isEmpty && snapshot.losses.isEmpty {
+                    ContentUnavailableView(L10n.text(snapshot.overallScore == nil ? "Unavailable" : "health.noIssues"), systemImage: snapshot.overallScore == nil ? "questionmark.circle" : "checkmark.circle", description: Text(snapshot.summary))
                         .frame(minHeight: 150)
-                } else {
+                } else if !snapshot.activeIssues.isEmpty {
                     HealthIssuesSection(issues: snapshot.activeIssues)
                 }
                 HealthCategoriesSection(categories: snapshot.categories)
@@ -109,11 +109,11 @@ private struct HealthHero: View {
                 Text(snapshot.baselineState.title).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text("\(snapshot.overallScore)")
+            Text("\(snapshot.scoreText)")
                 .font(.system(size: 58, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(snapshot.overallSeverity.tint)
-                .accessibilityLabel(L10n.format("health.accessibility.score", snapshot.overallScore))
+                .accessibilityLabel(snapshot.overallScore.map { L10n.format("health.accessibility.score", $0) } ?? snapshot.overallTitle)
         }
     }
 }
@@ -137,7 +137,7 @@ private struct HealthIssueCard: View {
             HStack {
                 Label(issue.title, systemImage: issue.category.symbol).font(.headline)
                 Spacer()
-                Text(issue.severity.title).font(.caption.weight(.semibold)).foregroundStyle(issue.severity.tint)
+                Text(issue.isObservation ? L10n.text("health.observation") : issue.severity.title).font(.caption.weight(.semibold)).foregroundStyle(issue.severity.tint)
             }
             Text(issue.summary).foregroundStyle(.secondary)
             if let root = issue.rootCause {
@@ -211,7 +211,7 @@ private struct HealthCategoryCard: View {
             HStack {
                 Label(snapshot.category.title, systemImage: snapshot.category.symbol).font(.headline)
                 Spacer()
-                Text("\(snapshot.score)").font(.title2.weight(.semibold)).monospacedDigit()
+                Text("\(snapshot.score.map(String.init) ?? "—")").font(.title2.weight(.semibold)).monospacedDigit()
             }
             Text(snapshot.status).font(.callout).foregroundStyle(snapshot.severity.tint)
             Label(snapshot.trend.title, systemImage: trendSymbol).font(.caption).foregroundStyle(.secondary)
@@ -240,17 +240,34 @@ private struct HealthExplanationSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("health.whyScore")).font(.title2.weight(.semibold))
-            if snapshot.activeIssues.isEmpty {
+            if snapshot.overallScore == nil {
+                Text(L10n.text("health.model.partial")).foregroundStyle(.secondary)
+            } else if snapshot.losses.isEmpty {
                 Text(L10n.text("health.noDeductions")).foregroundStyle(.secondary)
-            } else {
-                ForEach(snapshot.activeIssues) { issue in
+            }
+            ForEach(snapshot.losses) { loss in
+                VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(issue.title)
+                        Text(loss.title).fontWeight(.medium)
                         Spacer()
-                        Text("−\(issue.penalty)").monospacedDigit().foregroundStyle(issue.severity.tint)
+                        if snapshot.overallScore != nil {
+                            Text("−\(loss.points)").monospacedDigit()
+                        }
+                    }
+                    Text(loss.detail)
+                    HStack {
+                        Text(L10n.text("health.model.raw"))
+                        Text(loss.raw, format: .number.precision(.fractionLength(2)))
+                    }
+                    .font(.caption)
+                    if loss.duplicate {
+                        Text(L10n.text("health.model.merged") + " · " + L10n.text("health.model." + loss.group))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Text(L10n.text("health.diminishingWeights")).font(.caption).foregroundStyle(.secondary)
+            }
+            if !snapshot.losses.isEmpty && snapshot.overallScore != nil {
+                Text(L10n.text("health.model.formula")).font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(18)
@@ -271,7 +288,8 @@ private struct HealthScoreChart: View {
                 Chart(points) { point in
                     LineMark(
                         x: .value(L10n.text("Time"), point.date),
-                        y: .value(L10n.text("health.score"), point.overallScore)
+                        y: .value(L10n.text("health.score"), point.overallScore),
+                        series: .value("segment", point.segment)
                     )
                     .foregroundStyle(Color.accentColor)
                     .interpolationMethod(.monotone)
