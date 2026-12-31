@@ -65,4 +65,3 @@ This exercises the scoring model, episode persistence, sampling, status item and
 ## Hardware limits
 
 Sensor coverage depends on the model, macOS version and power state. Private IOReport and SMC interfaces may change. Neural Engine power is measured in watts and cannot establish utilization or identify a workload. Energy estimates may differ from wall power. Intel hardware has not been validated. Missing readings appear as unavailable.
-
